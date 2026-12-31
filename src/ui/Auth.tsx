@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import QR from "qrcode";
-import { emailOf, gate, supa, words, ApiError, rpc } from "../lib/api";
+import { cleanName, emailOf, gate, supa, words, ApiError, rpc } from "../lib/api";
 import { useStore } from "../lib/store";
 
 export const Mark = () => <img src="/icon.svg" alt="" width={56} height={56} className="mark" />;
@@ -53,7 +53,7 @@ export function Join({ code }: { code: string }) {
       <p className="sub">{reset ? "Choose a new password. Your other devices will be signed out." : inv.first ? "You're the first one here, so you will manage who can join." : "Hearth is a private chat for family and friends."}</p>
       <form onSubmit={go}>
         {!reset && <><label>Your name<input value={f.name} onChange={on("name")} maxLength={40} autoComplete="name" required /></label>
-          <label>Username<input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, "") })} minLength={3} maxLength={24} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required /></label></>}
+          <label>Username<input value={f.username} onChange={(e) => setF({ ...f, username: cleanName(e.target.value.split("@")[0]) })} minLength={3} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required /><small>A short name you choose, like ana.lind. Not your email.</small></label></>}
         <label>{reset ? "New password" : "Password"}<input type="password" value={f.password} onChange={on("password")} minLength={8} maxLength={72} autoComplete="new-password" required /><small>At least 8 characters. Write it down, there is no email reset.</small></label>
         {err && <p className="err" role="alert">{err}</p>}
         <button className="btn" disabled={busy}>{busy ? "One moment…" : reset ? "Save password" : "Join"}</button>

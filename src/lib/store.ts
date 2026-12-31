@@ -32,6 +32,8 @@ export const title = (c: Chat) => (c.kind === "group" ? c.name || "Group" : c.me
 export const photo = (c: Chat) => (c.kind === "group" ? c.avatar : other(c)?.avatar) ?? null;
 export const nameOf = (u: string) => (u === S.me ? "You" : S.members[u]?.name ?? "Former member");
 export const mine = (c: Chat) => c.members.find((m) => m.u === S.me);
+/** The real name, also for yourself. Used for the letter in a picture. */
+export const realName = (u: string) => S.members[u]?.name ?? "?";
 /** 0 sent, 1 delivered to everyone, 2 read by everyone */
 export const ticks = (c: Chat, m: Msg) => { const o = c.members.filter((x) => x.u !== S.me); if (!o.length || o.every((x) => x.read >= m.id)) return 2; return o.every((x) => x.got >= m.id) ? 1 : 0; };
 

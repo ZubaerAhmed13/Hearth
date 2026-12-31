@@ -5,7 +5,9 @@ export const URL_ = (env.VITE_SUPABASE_URL as string) || "https://wlpejwdyfkmniz
 const KEY = (env.VITE_SUPABASE_KEY as string) || "sb_publishable_JGs5gM151ZZPQ5SLWD7Vyg_yGYTIPVX";
 
 export const supa = createClient(URL_, KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
-export const emailOf = (u: string) => `${u.trim().toLowerCase()}@hearth.invalid`;
+/** People often type their email here. The same characters are dropped as when they joined, so it still matches. */
+export const cleanName = (u: string) => u.toLowerCase().replace(/[^a-z0-9_.]/g, "").slice(0, 24);
+export const emailOf = (u: string) => `${cleanName(u)}@hearth.invalid`;
 
 /** `retry` means the connection failed, not that the request was wrong. */
 export class ApiError extends Error { constructor(public code: string, public retry = false) { super(code); } }

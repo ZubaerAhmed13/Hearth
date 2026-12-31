@@ -108,7 +108,7 @@ export function ChatView({ id }: { id: string }) {
       {info && <ChatInfo c={c} onClose={() => setInfo(false)} />}
       {fwd && <Forward m={fwd} onClose={() => setFwd(null)} />}
       {del && <Delete m={del} c={c} onClose={() => setDel(null)} />}
-      {seen && <Sheet title="Message info" onClose={() => setSeen(null)}><ul className="plain">{c.members.filter((x) => x.u !== seen.sender).map((x) => <li key={x.u} className="person"><Avatar id={x.u} name={nameOf(x.u)} src={members[x.u]?.avatar} size={38} /><span><b>{nameOf(x.u)}</b><small>{x.read >= seen.id ? "Read" : x.got >= seen.id ? "Delivered" : "Not delivered yet"}</small></span></li>)}</ul></Sheet>}
+      {seen && <Sheet title="Message info" onClose={() => setSeen(null)}><ul className="plain">{c.members.filter((x) => x.u !== seen.sender).map((x) => <li key={x.u} className="person"><Avatar id={x.u} name={members[x.u]?.name ?? "?"} src={members[x.u]?.avatar} size={38} /><span><b>{nameOf(x.u)}</b><small>{x.read >= seen.id ? "Read" : x.got >= seen.id ? "Delivered" : "Not delivered yet"}</small></span></li>)}</ul></Sheet>}
       {view && <Viewer m={view} onClose={() => setView(null)} />}
       {find && <Find chat={c} onClose={() => setFind(false)} onPick={(m) => jump(m.id)} />}
       {drop && <SendFiles files={drop} name={title(c)} onClose={() => setDrop(null)} onSend={(p, cap) => { p.forEach((x, i) => sendFile(id, x, i === p.length - 1 ? cap : "", i === 0 ? reply : null)); setReply(null); setDrop(null); }} />}

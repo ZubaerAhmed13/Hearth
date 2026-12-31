@@ -98,6 +98,7 @@ class Safe extends Component<{ children: ReactNode }, { bad: boolean }> {
 }
 
 theme.apply();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme.apply);
 const vv = window.visualViewport, fitH = () => vv && document.documentElement.style.setProperty("--h", `${vv.height}px`);
 vv?.addEventListener("resize", fitH); fitH();
 if (first !== "s" && first !== "m") { start(); if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/sw.js"); }

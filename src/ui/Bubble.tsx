@@ -50,7 +50,7 @@ function Media({ m, onView }: { m: Msg | Pending; onView?: (m: Msg) => void }) {
 
 function FileCard({ f, pend }: { f: Partial<FileInfo>; pend: boolean }) {
   const dead = !!f.exp && f.exp < Date.now();
-  const body = <><span className="fi"><Icon n="file" /></span><span className="ft"><b>{f.name}</b><small>{size(f.size || 0)}{f.exp ? ` · ${until(f.exp)}` : ""}</small></span>{!pend && !dead && <Icon n="get" />}</>;
+  const body = <><span className="fi"><Icon n="file" /></span><span className="ft"><b>{f.name}</b><small>{size(f.size || 0)}{f.exp ? `, ${until(f.exp)}` : ""}</small></span>{!pend && !dead && <Icon n="get" />}</>;
   return pend || dead ? <div className="fcard">{body}</div> : <a className="fcard" href={fileUrl(f as FileInfo, true)} download={f.name}>{body}</a>;
 }
 
