@@ -1,0 +1,21 @@
+name: check-live
+on: { push: { branches: [check-live] } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          cat > t.mjs <<'JS'
+          const M = "https://hearth.bhuyainria.workers.dev/api/meet/AOPtiCnLz9QfaKIEKkLF3g", say = (x) => fetch(M + "/trouble", { method: "POST", body: "runner " + x }).then((r) => console.log(x, r.status));
+          import { execSync } from "node:child_process";
+          let h = ""; try { h = execSync(`curl -s -i -m 5 --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Origin: https://hearth.bhuyainria.workers.dev' ${M}/ws | head -c 300 || true`).toString(); } catch (e) { h = String(e); }
+          await say("curl: " + h.split("\n")[0]);
+          execSync("npm i --silent ws"); const { default: WS } = await import("ws");
+          const got = await new Promise((r) => { const w = new WS(M.replace("https", "wss") + "/ws", { origin: "https://hearth.bhuyainria.workers.dev" }), l = []; w.on("open", () => { l.push("open"); w.send(JSON.stringify({ t: "hello", name: "Runner" })); }); w.on("message", (d) => l.push(JSON.parse(d).t)); w.on("error", (e) => l.push("err " + e.message)); setTimeout(() => { w.close(); r(l.join(", ")); }, 5000); });
+          await say("ws: " + got);
+          JS
+          node t.mjs
