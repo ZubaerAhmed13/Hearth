@@ -237,6 +237,7 @@ export default {
       }
       if (p[1] === "meet") {
         if (p[2] && !p[3] && req.method === "GET") return reply(await vault.meetInfo(p[2]));
+        if (p[2] && p[3] === "trouble" && req.method === "POST") { console.warn("meeting connection:", (await req.text()).slice(0, 160).replace(/[^\w .,:()'-]/g, "")); return json({ ok: true }); }
         if (p[2] && p[3] === "ws") {
           if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400);
           return (await vault.meetInfo(p[2])).ok ? env.ROOM.get(env.ROOM.idFromName(p[2])).fetch(req) : json({ error: "not_found" }, 404);

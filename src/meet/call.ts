@@ -4,7 +4,7 @@ export type Kind = "a" | "v" | "s";
 export type Person = { id: string; name: string; member: boolean; avatar: string | null; audio: boolean; video: boolean; screen: boolean; hand: boolean; talk: boolean; has: Kind[] };
 export type Line = { id: string; name: string; text: string; at: number };
 export type View = {
-  step: "joining" | "waiting" | "in" | "ended"; why: string; title: string; host: boolean; me: string; mod: boolean; open: boolean; online: boolean;
+  step: "joining" | "waiting" | "in" | "ended"; why: string; title: string; host: boolean; me: string; mod: boolean; open: boolean; online: boolean; stuck: boolean;
   people: Person[]; knock: { id: string; name: string }[]; chat: Line[]; media: Record<string, MediaStream>;
   mic: boolean; cam: boolean; sharing: boolean; hand: boolean; camStream: MediaStream | null; screenStream: MediaStream | null;
 };
@@ -30,7 +30,7 @@ export class Call {
   constructor(private id: string, private name: string, private token: () => Promise<string | null>, stream: MediaStream | null, mic: boolean, cam: boolean) {
     this.audio = stream?.getAudioTracks()[0] ?? null; this.video = stream?.getVideoTracks()[0] ?? null;
     if (this.audio) this.audio.enabled = mic;
-    this.view = { step: "joining", why: "", title: "", host: true, me: "", mod: false, open: false, online: true, people: [], knock: [], chat: [], media: {}, mic: mic && !!this.audio, cam: cam && !!this.video, sharing: false, hand: false, camStream: this.video ? new MediaStream([this.video]) : null, screenStream: null };
+    this.view = { step: "joining", why: "", title: "", host: true, me: "", mod: false, open: false, online: true, stuck: false, people: [], knock: [], chat: [], media: {}, mic: mic && !!this.audio, cam: cam && !!this.video, sharing: false, hand: false, camStream: this.video ? new MediaStream([this.video]) : null, screenStream: null };
     this.listen(); this.connect();
     this.timers.push(window.setInterval(() => this.stats(), 25_000), window.setInterval(() => { if (this.ws?.readyState === 1) this.ws.send("ping"); }, 20_000), window.setInterval(() => this.plan(), 4000));
   }
@@ -41,18 +41,27 @@ export class Call {
   // ------------------------------------------------------------ signalling
   private async connect() {
     if (this.over) return;
-    const token = await this.token().catch(() => null);
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/meet/${this.id}/ws`);
+    const token = await limit(this.token(), 6000).catch(() => null);
+    let ws: WebSocket, opened = false;
+    try { ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/meet/${this.id}/ws`); }
+    catch (e) { this.trouble(`refused ${String(e).slice(0, 120)}`); this.set({ stuck: true }); await wait(5000); return void this.connect(); }
     this.ws = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ t: "hello", name: this.name, token, key: sessionStorage.getItem(`meet:${this.id}`) ?? undefined, audio: this.view.mic, video: this.view.cam }));
+    // A network that swallows the connection would otherwise leave people waiting forever.
+    const late = window.setTimeout(() => { if (this.ws === ws && this.view.step === "joining") { this.trouble(opened ? "no answer" : `not open, state ${ws.readyState}`); this.set({ stuck: true }); ws.close(); } }, 9000);
+    ws.onopen = () => { opened = true; ws.send(JSON.stringify({ t: "hello", name: this.name, token, key: sessionStorage.getItem(`meet:${this.id}`) ?? undefined, audio: this.view.mic, video: this.view.cam })); };
     ws.onmessage = (e) => { if (e.data !== "pong") this.on(JSON.parse(e.data)); };
-    ws.onclose = async () => {
+    ws.onclose = async (e) => {
+      clearTimeout(late);
       if (this.ws !== ws || this.over) return;
+      if (!opened) { this.trouble(`closed ${e.code}`); this.set({ stuck: true }); }
       this.asks.forEach((a) => a.bad(new Error("offline"))); this.asks.clear(); this.closeMedia();
       if (this.retry++ > 30) return this.finish("lost");
       this.set({ online: false }); await wait(Math.min(500 * 2 ** this.retry, 8000)); this.connect();
     };
   }
+  private told = false;
+  /** One short technical line for the server log, with nothing personal in it. */
+  private trouble(what: string) { if (this.told) return; this.told = true; fetch(`/api/meet/${this.id}/trouble`, { method: "POST", body: what }).catch(() => {}); }
   private ask(t: string, b: object = {}): Promise<any> {
     return limit(new Promise((ok, bad) => { if (this.ws?.readyState !== 1) return bad(new Error("offline")); const n = ++this.n; this.asks.set(n, { ok, bad }); this.ws.send(JSON.stringify({ t, n, ...b })); }), 15_000);
   }

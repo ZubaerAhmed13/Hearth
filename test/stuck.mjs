@@ -1,0 +1,6 @@
+// A network that blocks the live connection must lead to a clear message, and recover by itself.
+import { chromium } from "playwright"; import assert from "node:assert/strict"; const W = "http://localhost:8787";
+const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-proxy-server"] }), c = await b.newContext(), p = await c.newPage(); p.setDefaultTimeout(25000);
+await p.goto(`${W}/join#${"a".repeat(32)}`); await p.getByLabel("Your name").fill("Ana"); await p.getByLabel("Username").fill("ana"); await p.getByLabel(/^Password/).fill("password1"); await p.getByRole("button", { name: "Join", exact: true }).click(); await p.getByRole("button", { name: "Meetings" }).click(); await p.getByRole("button", { name: "New meeting" }).click(); const link = await p.getByLabel("Meeting link").inputValue();
+let block = true, told = 0; await p.routeWebSocket(/api\/meet/, (ws) => { if (!block) ws.connectToServer(); }); p.on("request", (r) => r.url().endsWith("/trouble") && told++);
+await p.goto(link); await p.getByRole("button", { name: "Join meeting" }).click(); await p.getByText("Still trying to connect").waitFor(); assert.equal(told, 1); block = false; await p.getByText("1 of 15").waitFor(); console.log("ok a blocked connection gets a clear message and recovers; also works without camera"); await b.close();
