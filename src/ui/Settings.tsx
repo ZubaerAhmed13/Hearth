@@ -6,7 +6,7 @@ import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, until, when } from "./bits
 import { Profile } from "./Info";
 
 type Stored = { id: string; name: string; size: number; mime: string; created: number; expires: number | null; downloads: number; by: string; mine: boolean };
-type Usage = Record<"chat" | "link" | "writes" | "reads", { used: number; cap: number }> & { links: Stored[]; big: Stored[] };
+type Usage = Record<"chat" | "link" | "writes" | "reads" | "meet", { used: number; cap: number }> & { links: Stored[]; big: Stored[] };
 const useUsage = () => { const [u, setU] = useState<Usage | null>(null), [err, setErr] = useState(""); const load = () => filesApi<Usage>("storage").then((x) => { setU(x); setErr(""); }).catch((e) => setErr(words(e))); useEffect(() => { load(); }, []); return { u, err, load }; };
 const Meter = ({ label, m, bytes }: { label: string; m: { used: number; cap: number }; bytes?: boolean }) => <div className="meter"><div><b>{label}</b><span>{bytes ? `${size(m.used)} of ${size(m.cap)}` : `${m.used.toLocaleString()} of ${m.cap.toLocaleString()}`}</span></div><meter min={0} max={m.cap} high={m.cap * 0.85} value={m.used} aria-label={label} /></div>;
 async function shareText(text: string, url: string) {
@@ -45,6 +45,20 @@ export function ShareFiles({ onClose }: { onClose: () => void }) {
   );
 }
 
+export async function newMeeting(title: string) { const r = await filesApi<{ id: string }>("meet", { method: "POST", body: { title } }); return { id: r.id, url: `${location.origin}/m/${r.id}` }; }
+export function Meetings({ onClose }: { onClose: () => void }) {
+  const [list, setList] = useState<{ id: string; title: string; expires: number }[] | null>(null), [title, setTitle] = useState(""), [made, setMade] = useState<{ url: string } | null>(null), [busy, setBusy] = useState(false), [ask, setAsk] = useState<{ id: string; title: string } | null>(null);
+  const load = () => guard(filesApi("meet")).then((x) => x && setList(x)); useEffect(() => { load(); }, []);
+  const make = async () => { setBusy(true); const m = await guard(newMeeting(title)); setBusy(false); if (m) { setMade(m); setTitle(""); load(); } };
+  return <Sheet title="Meetings" onClose={onClose}>
+    {made && <div className="done"><b>Your meeting is ready</b><input className="field" readOnly value={made.url} onFocus={(e) => e.target.select()} aria-label="Meeting link" /><div className="row"><a className="btn" href={made.url} target="_blank" rel="noopener"><Icon n="video" />Join</a><button className="btn ghost" onClick={() => shareText("Join my meeting", made.url)}><Icon n="share" />Share link</button></div></div>}
+    <p className="sub">Up to 15 people. Anyone with the link can join without an account, after you let them in. They can't see your chats.</p>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); make(); }}><input className="field" placeholder="Name (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} aria-label="Meeting name" /><button className="btn small" disabled={busy}>New meeting</button></form>
+    {!!list?.length && <><h3 className="cap">Your meeting links</h3><ul className="plain">{list.map((m) => <li key={m.id} className="frow"><span className="ft"><b>{m.title}</b><small>{until(m.expires)}</small></span><a className="btn small ghost" href={`/m/${m.id}`} target="_blank" rel="noopener">Join</a><IconBtn n="share" label={`Share ${m.title}`} onClick={() => shareText(m.title, `${location.origin}/m/${m.id}`)} /><IconBtn n="trash" label={`Delete ${m.title}`} onClick={() => setAsk(m)} /></li>)}</ul></>}
+    {ask && <Confirm title="Delete this meeting?" text="The link stops working, and anyone in the meeting has to leave." yes="Delete" onYes={() => guard(filesApi(`meet/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}
+  </Sheet>;
+}
+
 export function SharePage({ id }: { id: string }) {
   const [f, setF] = useState<any>(null), [bad, setBad] = useState("");
   useEffect(() => { filesApi(`share/${id}`, {}, false).then((x) => { setF(x); document.title = x.name; }).catch((e) => setBad((e as ApiError).code === "not_found" ? "It has expired or was deleted. Ask for a new link." : words(e))); }, [id]);
@@ -65,7 +79,7 @@ function Notify() {
 function Storage() {
   const { u, err, load } = useUsage(), [ask, setAsk] = useState<Stored | null>(null);
   if (err) return <p className="err">{err}</p>; if (!u) return <p className="note">Loading…</p>;
-  return <><p className="sub">Hearth stops before Cloudflare's free limits are reached. Delete files here to free up space.</p><Meter label="Photos, videos and voice messages" m={u.chat} bytes /><Meter label="Files shared by link" m={u.link} bytes /><Meter label="Uploads this month" m={u.writes} /><Meter label="Downloads this month" m={u.reads} />
+  return <><p className="sub">Hearth stops before Cloudflare's free limits are reached. Delete files here to free up space.</p><Meter label="Photos, videos and voice messages" m={u.chat} bytes /><Meter label="Files shared by link" m={u.link} bytes /><Meter label="Meetings this month" m={u.meet} bytes /><Meter label="Uploads this month" m={u.writes} /><Meter label="Downloads this month" m={u.reads} />
     <h3 className="cap">Largest files in chats</h3>{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{/^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <span className="fi"><Icon n="file" /></span>}<span className="ft"><b>{f.name}</b><small>{size(f.size)} · {f.by} · {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
     {ask && <Confirm title="Delete this file?" text="It disappears from every chat it was sent to, for everyone." yes="Delete" onYes={() => guard(filesApi(`files/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}</>;
 }

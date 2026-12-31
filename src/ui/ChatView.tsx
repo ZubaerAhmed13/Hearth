@@ -5,6 +5,7 @@ import { rpc } from "../lib/api";
 import { Bubble, kindWord, preview, readOf, sysText, tickOf } from "./Bubble";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, day, hhmm, when } from "./bits";
 import { ChatInfo } from "./Info";
+import { newMeeting } from "./Settings";
 
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 const EMOJI = "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 😘 😋 😜 🤪 🤗 🤭 🤫 🤔 😐 😏 🙄 😬 😌 😔 😴 🤒 🤧 🥳 😎 🤓 😕 😮 😳 🥺 😢 😭 😱 😤 😡 🤯 💩 👻 🤖 👍 👎 👌 ✌️ 🤞 🤝 👏 🙌 🙏 💪 👋 🤲 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 ✨ ⭐ 🔥 🎉 🎂 🎁 🎈 ☕ 🍵 🍕 🍔 🍜 🍛 🍎 🍰 ⚽ 🏀 🎮 🎵 📷 ✈️ 🚗 🚲 🏠 🏔️ 🌧️ ☀️ 🌙 🌸 🐱 🐶 ✅ ❌ ❓ ❗ 💯 ⏰ 📍 💡".split(" ");
@@ -29,7 +30,7 @@ export function ChatView({ id }: { id: string }) {
   const pend = useMemo(() => pendAll.filter((p) => p.chat === id), [pendAll, id]);
   const box = useRef<HTMLDivElement>(null), stick = useRef(true), keep = useRef<{ h: number; t: number; first: number } | null>(null);
   const [down, setDown] = useState(false), [menu, setMenu] = useState<{ m: Msg; x: number; y: number } | null>(null), [reply, setReply] = useState<Reply | null>(null), [editing, setEditing] = useState<Msg | null>(null);
-  const [flash, setFlash] = useState(0), [info, setInfo] = useState(false), [fwd, setFwd] = useState<Msg | null>(null), [del, setDel] = useState<Msg | null>(null), [seen, setSeen] = useState<Msg | null>(null), [view, setView] = useState<Msg | null>(null), [find, setFind] = useState(false), [drop, setDrop] = useState<File[] | null>(null), [over, setOver] = useState(false);
+  const [flash, setFlash] = useState(0), [info, setInfo] = useState(false), [fwd, setFwd] = useState<Msg | null>(null), [del, setDel] = useState<Msg | null>(null), [seen, setSeen] = useState<Msg | null>(null), [view, setView] = useState<Msg | null>(null), [find, setFind] = useState(false), [meet, setMeet] = useState(false), [drop, setDrop] = useState<File[] | null>(null), [over, setOver] = useState(false);
   const [newFrom] = useState(() => { const s = get().chats[id]; return s?.unread ? readOf(s) : Infinity; });
   const placed = useRef(false);
 
@@ -71,6 +72,7 @@ export function ChatView({ id }: { id: string }) {
       <header className="bar">
         <IconBtn n="back" label="Back to chats" className="onlyphone" onClick={() => history.state?.chat ? history.back() : openChat(null)} />
         <button className="peer" onClick={() => setInfo(true)}><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={40} group={c.kind === "group"} /><span><b>{title(c)}</b><Status c={c} /></span></button>
+        <IconBtn n="video" label="Start a meeting" onClick={() => setMeet(true)} />
         <IconBtn n="search" label="Search in this chat" onClick={() => setFind(true)} />
       </header>
       <div className="msgs" ref={box} onScroll={onScroll} role="log" aria-label="Messages">
@@ -102,6 +104,7 @@ export function ChatView({ id }: { id: string }) {
         if (a === "reply") startReply(m); else if (a === "edit") { setReply(null); setEditing(m); } else if (a === "copy") copy(m.body).then((ok) => toast(ok ? "Copied" : "Copying is not allowed here"));
         else if (a === "fwd") setFwd(m); else if (a === "del") setDel(m); else if (a === "info") setSeen(m);
       }} />}
+      {meet && <Confirm title="Start a meeting?" text={`A link to join is sent to ${c.kind === "group" ? `everyone in ${title(c)}` : title(c)}.`} yes="Start meeting" calm onClose={() => setMeet(false)} onYes={() => { const w = window.open("", "_blank"); guard(newMeeting(c.kind === "group" ? title(c) : "").then((x) => { sendText(id, `Join my meeting: ${x.url}`, null); if (w) w.location.href = x.url; else location.href = x.url; }, (e) => { w?.close(); throw e; })); }} />}
       {info && <ChatInfo c={c} onClose={() => setInfo(false)} />}
       {fwd && <Forward m={fwd} onClose={() => setFwd(null)} />}
       {del && <Delete m={del} c={c} onClose={() => setDel(null)} />}

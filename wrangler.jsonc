@@ -5,8 +5,8 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/f/*"] },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "hearth-files" }],
-  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }, { "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }, { "tag": "v2", "new_sqlite_classes": ["Room"] }],
   "vars": {
     "SUPABASE_URL": "https://wlpejwdyfkmnizmlaqrb.supabase.co",
     "SUPABASE_KEY": "sb_publishable_JGs5gM151ZZPQ5SLWD7Vyg_yGYTIPVX"

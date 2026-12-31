@@ -22,6 +22,8 @@ const WORDS: Record<string, string> = {
   chat_full: "Chat storage is full. Delete some photos or videos in Settings, Storage.",
   link_full: "There isn't enough free space for this file. Delete an older shared file, or wait until one expires.",
   month_full: "This month's free storage allowance is used up. Files work again on the 1st.",
+  meet_full: "The free meeting time for this month is used up. Meetings work again on the 1st.",
+  too_many: "You have 20 meeting links already. Delete one first.",
   too_big: "This file is too big. The limit is 3 GB.",
   empty_file: "This file is empty.",
   busy: "The file service is not available right now. Try again later.",

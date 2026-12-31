@@ -4,7 +4,8 @@ import { type FileInfo, clock, fileUrl, size } from "../lib/files";
 import { hhmm, hue, Icon, until } from "./bits";
 
 const LINK = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
-export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
+const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}$`);
+export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 && MEET.test(x) ? <a key={i} className="mlink" href={x} target="_blank" rel="noopener"><Icon n="video" s={20} />Join meeting</a> : i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
 export const kindWord = (k: string, name?: string) => ({ image: "Photo", video: "Video", audio: "Voice message", file: name || "File" })[k] ?? "";
 export function sysText(m: { body: string; sender: string }) {
   const [k, ...r] = m.body.split(":"), v = r.join(":"), who = nameOf(m.sender);

@@ -1,10 +1,16 @@
 // File storage for Hearth. Every byte that enters or leaves storage passes the
 // Vault below, which refuses anything that would go past the free limits.
 import { DurableObject } from "cloudflare:workers";
+import type { Meeting, Room } from "./room";
+export { Room } from "./room";
 
 export interface Env {
   FILES: R2Bucket;
   VAULT: DurableObjectNamespace<Vault>;
+  ROOM: DurableObjectNamespace<Room>;
+  CALLS_APP_ID?: string;
+  CALLS_SECRET?: string;
+  CALLS_URL?: string; // only for tests
   ASSETS: Fetcher;
   SUPABASE_URL: string;
   SUPABASE_KEY: string;
@@ -14,13 +20,14 @@ export interface Env {
 // Cloudflare R2 free tier: 10 GB stored, 1,000,000 writes, 10,000,000 reads a month.
 // These stay under it on purpose. Raising them can cost money.
 const GB = 1_000_000_000;
-const HARD = { chat: 4.9 * GB, link: 4.9 * GB, writes: 900_000, reads: 9_000_000 };
+// Meetings: Cloudflare Realtime sends 1,000 GB a month for free. The count here is on the high side, and stops at 800.
+const HARD = { chat: 4.9 * GB, link: 4.9 * GB, writes: 900_000, reads: 9_000_000, meet: 800 * GB };
 const MAX_FILE = { chat: 100 * 1024 * 1024, link: 3 * 1024 ** 3 };
 const PART = 8 * 1024 * 1024;
 const DAY = 86_400_000;
 
 type Pool = "chat" | "link";
-type Member = { id: string; name: string; owner: boolean };
+type Member = { id: string; name: string; owner: boolean; avatar?: string | null };
 type Row = { id: string; pool: Pool; owner: string; owner_name: string; name: string; mime: string; size: number; parts: number; upload_id: string | null; token: string; state: "up" | "ok"; created: number; expires: number | null; downloads: number };
 type Res<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
 
@@ -41,7 +48,9 @@ export class Vault extends DurableObject<Env> {
       create index if not exists files_pool on files(pool, size);
       create index if not exists files_owner on files(owner, created);
       create table if not exists parts(id text not null, n integer not null, etag text not null, primary key(id, n));
-      create table if not exists meter(month text primary key, writes integer not null default 0, reads integer not null default 0);`);
+      create table if not exists meter(month text primary key, writes integer not null default 0, reads integer not null default 0);
+      create table if not exists meet_meter(month text primary key, bytes integer not null default 0);
+      create table if not exists meetings(id text primary key, title text not null, owner text not null, by_name text not null, created integer not null, expires integer not null);`);
   }
 
   private month() { return new Date().toISOString().slice(0, 7); }
@@ -134,9 +143,33 @@ export class Vault extends DurableObject<Env> {
     const list = (pool: Pool, order: string, all: boolean) => this.sql.exec<Row>(`select * from files where pool=? and state='ok' ${all ? "" : "and owner=?"} order by ${order} limit 100`, ...(all ? [pool] : [pool, m.id])).toArray()
       .filter((f) => !f.expires || f.expires > Date.now())
       .map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime, created: f.created, expires: f.expires, downloads: f.downloads, by: f.owner_name, mine: f.owner === m.id }));
-    return { chat: { used: this.used("chat"), cap: this.caps.chat }, link: { used: this.used("link"), cap: this.caps.link }, writes: { used: t.writes, cap: this.caps.writes }, reads: { used: t.reads, cap: this.caps.reads },
+    return { chat: { used: this.used("chat"), cap: this.caps.chat }, link: { used: this.used("link"), cap: this.caps.link }, writes: { used: t.writes, cap: this.caps.writes }, reads: { used: t.reads, cap: this.caps.reads }, meet: { used: this.meetUsed(), cap: this.caps.meet },
       links: list("link", "created desc", m.owner), big: list("chat", "size desc", m.owner) };
   }
+
+  private meetUsed() { return this.sql.exec<{ bytes: number }>("select bytes from meet_meter where month=?", this.month()).toArray()[0]?.bytes ?? 0; }
+  meetSpend(bytes: number) {
+    if (this.meetUsed() + bytes > this.caps.meet) return false;
+    this.sql.exec("insert into meet_meter(month,bytes) values(?,?) on conflict(month) do update set bytes=bytes+excluded.bytes", this.month(), bytes);
+    return true;
+  }
+  async meetNew(m: Member, title: string): Promise<Res<{ id: string }>> {
+    const now = Date.now();
+    this.sql.exec("delete from meetings where expires<=?", now);
+    if (this.meetUsed() >= this.caps.meet * 0.995) return no("meet_full", 507);
+    if (this.sql.exec<{ c: number }>("select count(*) c from meetings where owner=?", m.id).one().c >= 20) return no("too_many");
+    const x: Meeting = { id: id(16), title: title.replace(/\s+/g, " ").trim().slice(0, 60) || `${m.name}'s meeting`, owner: m.id, by: m.name, created: now, expires: now + 7 * DAY };
+    await this.env.ROOM.get(this.env.ROOM.idFromName(x.id)).create(x);
+    this.sql.exec("insert into meetings values(?,?,?,?,?,?)", x.id, x.title, x.owner, x.by, x.created, x.expires);
+    return { ok: true, id: x.id };
+  }
+  meetInfo(mid: string): Res<{ title: string; by: string }> {
+    const x = this.sql.exec<{ title: string; by_name: string }>("select title, by_name from meetings where id=? and expires>?", mid, Date.now()).toArray()[0];
+    return x ? { ok: true, title: x.title, by: x.by_name } : no("not_found", 404);
+  }
+  meetList(m: Member) { return this.sql.exec<{ id: string; title: string; created: number; expires: number }>("select id,title,created,expires from meetings where owner=? and expires>? order by created desc", m.id, Date.now()).toArray(); }
+  meetOwned(m: Member, mid: string) { return m.owner || !!this.sql.exec("select 1 from meetings where id=? and owner=?", mid, m.id).toArray().length; }
+  meetGone(mid: string) { this.sql.exec("delete from meetings where id=?", mid); }
 
   async remove(fid: string, m: Member | null, token: string | null): Promise<Res<{}>> {
     const f = this.get(fid);
@@ -171,8 +204,9 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const reply = (r: Res<object>) => (r.ok ? json(r) : json({ error: r.error }, r.status));
 
 const seen = new Map<string, { m: Member; until: number }>();
-async function member(req: Request, env: Env): Promise<Member | null> {
-  const t = req.headers.get("authorization")?.replace(/^Bearer /, "");
+export const vaultOf = (env: Env) => env.VAULT.get(env.VAULT.idFromName("main"));
+const member = (req: Request, env: Env) => memberByToken(req.headers.get("authorization")?.replace(/^Bearer /, ""), env);
+export async function memberByToken(t: string | undefined, env: Env): Promise<Member | null> {
   if (!t) return null;
   const hit = seen.get(t);
   if (hit && hit.until > Date.now()) return hit.m;
@@ -192,7 +226,7 @@ export default {
     const url = new URL(req.url), p = url.pathname.split("/").filter(Boolean);
     if (p[0] !== "api" && p[0] !== "f") return env.ASSETS.fetch(req);
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-    const vault = env.VAULT.get(env.VAULT.idFromName("main"));
+    const vault = vaultOf(env);
     try {
       if (p[0] === "f" && p[1]) return await download(req, url, p[1], vault, env);
       const k = url.searchParams.get("k") ?? "";
@@ -200,6 +234,18 @@ export default {
       if (p[1] === "storage" && req.method === "GET") {
         const m = await member(req, env);
         return m ? json(await vault.overview(m)) : json({ error: "not_signed_in" }, 401);
+      }
+      if (p[1] === "meet") {
+        if (p[2] && !p[3] && req.method === "GET") return reply(await vault.meetInfo(p[2]));
+        if (p[2] && p[3] === "ws") {
+          if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400);
+          return (await vault.meetInfo(p[2])).ok ? env.ROOM.get(env.ROOM.idFromName(p[2])).fetch(req) : json({ error: "not_found" }, 404);
+        }
+        const m = await member(req, env);
+        if (!m) return json({ error: "not_signed_in" }, 401);
+        if (!p[2] && req.method === "GET") return json(await vault.meetList(m));
+        if (!p[2] && req.method === "POST") return reply(await vault.meetNew(m, String(((await req.json()) as any).title ?? "")));
+        if (p[2] && req.method === "DELETE") { if (!(await vault.meetOwned(m, p[2]))) return json({ error: "not_yours" }, 403); await env.ROOM.get(env.ROOM.idFromName(p[2])).end("ended"); await vault.meetGone(p[2]); return json({ ok: true }); }
       }
       if (p[1] === "files") {
         if (!p[2] && req.method === "POST") {

@@ -1,0 +1,6 @@
+// The meeting blocker: with a tiny cap, a running meeting is stopped and new ones are refused.
+import WebSocket from "ws"; import assert from "node:assert/strict"; const S = "http://127.0.0.1:9999", W = "http://127.0.0.1:8787";
+const t = (await (await fetch(`${S}/auth/v1/token?grant_type=password`, { method: "POST", body: JSON.stringify({ email: "ana@hearth.invalid", password: "password1" }) })).json()).access_token, H = { authorization: `Bearer ${t}` };
+const make = async () => (await fetch(`${W}/api/meet`, { method: "POST", headers: H, body: '{"title":"x"}' })).json(), m = await make(); assert.ok(m.ok, JSON.stringify(m));
+const open = (token) => new Promise((r) => { const w = new WebSocket(`${W.replace("http", "ws")}/api/meet/${m.id}/ws`, { origin: W }); w.got = []; w.on("open", () => w.send(JSON.stringify({ t: "hello", name: "x", token }))); w.on("message", (d) => { const x = JSON.parse(d); w.got.push(x); if (x.t === "in") r(w); }); });
+const a = await open(t), b = await open(t); b.send(JSON.stringify({ t: "stats", bytes: 5e6 })); await new Promise((r) => setTimeout(r, 32000)); assert.equal(a.got.at(-1).why, "limit"); assert.equal(b.got.at(-1).why, "limit"); console.log("ok BLOCKER: the meeting stops when the monthly amount would be passed"); process.exit(0);

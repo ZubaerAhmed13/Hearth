@@ -1,14 +1,16 @@
 import "@fontsource-variable/bricolage-grotesque";
 import "./style.css";
-import { Component, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Component, Suspense, type ReactNode, lazy, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type Chat, type Msg, get, nameOf, openChat, other, photo, signOut, start, title, useStore } from "./lib/store";
 import { Approve, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
 import { NewChat } from "./ui/Info";
-import { Settings, ShareFiles, SharePage, theme } from "./ui/Settings";
+import { Meetings, Settings, ShareFiles, SharePage, theme } from "./ui/Settings";
 import { Ticks, preview, tickOf } from "./ui/Bubble";
 import { Avatar, Icon, IconBtn, when } from "./ui/bits";
+
+const MeetPage = lazy(() => import("./meet/Meet").then((m) => ({ default: m.MeetPage })));
 
 function Row({ c, on }: { c: Chat; on: boolean }) {
   const typing = useStore((s) => s.typing[c.id]), pend = useStore((s) => s.pending.findLast((p) => p.chat === c.id)), members = useStore((s) => s.members);
@@ -26,7 +28,7 @@ function Row({ c, on }: { c: Chat; on: boolean }) {
 
 function Home() {
   const chats = useStore((s) => s.chats), active = useStore((s) => s.active), live = useStore((s) => s.live), me = useStore((s) => s.members[s.me]), pend = useStore((s) => s.pending);
-  const [q, setQ] = useState(""), [open, setOpen] = useState<"" | "new" | "set" | "share" | "find">(""), [slow, setSlow] = useState(false);
+  const [q, setQ] = useState(""), [open, setOpen] = useState<"" | "new" | "set" | "share" | "find" | "meet">(""), [slow, setSlow] = useState(false);
   useEffect(() => { if (live) return setSlow(false); const t = setTimeout(() => setSlow(true), 3000); return () => clearTimeout(t); }, [live]);
   const list = useMemo(() => { const at = (c: Chat) => Math.max(c.last?.at ?? 0, pend.findLast((p) => p.chat === c.id)?.at ?? 0) || (c.kind === "group" ? c.created : 0); return Object.values(chats).filter((c) => (c.last || c.kind === "group" || c.id === active || pend.some((p) => p.chat === c.id)) && title(c).toLowerCase().includes(q.toLowerCase())).sort((a, b) => +b.pinned - +a.pinned || at(b) - at(a)); }, [chats, q, active, pend]);
   const unread = Object.values(chats).reduce((n, c) => n + (c.muted ? 0 : c.unread), 0);
@@ -37,7 +39,7 @@ function Home() {
   return (
     <div className={`app ${active ? "has" : ""}`}>
       <nav className="side" aria-label="Chats">
-        <header className="bar"><h1>Hearth</h1><IconBtn n="link" label="Share a file with a link" onClick={() => setOpen("share")} /><button className="ib" aria-label="Settings" title="Settings" onClick={() => setOpen("set")}><Avatar id={me.id} name={me.name} src={me.avatar} size={32} /></button></header>
+        <header className="bar"><h1>Hearth</h1><IconBtn n="video" label="Meetings" onClick={() => setOpen("meet")} /><IconBtn n="link" label="Share a file with a link" onClick={() => setOpen("share")} /><button className="ib" aria-label="Settings" title="Settings" onClick={() => setOpen("set")}><Avatar id={me.id} name={me.name} src={me.avatar} size={32} /></button></header>
         <div className="sb"><Icon n="search" s={18} /><input placeholder="Search chats" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search chats" /><button className="lnk" onClick={() => setOpen("find")}>In messages</button></div>
         {slow && <div className="offline" role="status">No live connection. Your messages will be sent when it is back.</div>}
         <ul className="list">{list.map((c) => <Row key={c.id} c={c} on={c.id === active} />)}</ul>
@@ -47,6 +49,7 @@ function Home() {
       {active ? <ChatView key={active} id={active} /> : <section className="chat blank"><Mark /><p>Choose a chat to start reading.</p></section>}
       {open === "new" && <NewChat onClose={() => setOpen("")} />}
       {open === "set" && <Settings onClose={() => setOpen("")} />}
+      {open === "meet" && <Meetings onClose={() => setOpen("")} />}
       {open === "share" && <ShareFiles onClose={() => setOpen("")} />}
       {open === "find" && <Find chat={null} onClose={() => setOpen("")} onPick={(m) => { setOpen(""); openChat(m.chat); }} />}
     </div>
@@ -58,7 +61,8 @@ const secret = location.hash.slice(1);
 function App() {
   const phase = useStore((s) => s.phase), toastT = useStore((s) => s.toast), err = useStore((s) => s.loadError), [link, setLink] = useState(first === "link" && /^[0-9a-f]{32}$/.test(secret) ? secret : "");
   let page: ReactNode;
-  if (first === "s" && second) page = <SharePage id={second} />;
+  if (first === "m" && second) page = <Suspense fallback={<main className="door" />}><MeetPage id={second} /></Suspense>;
+  else if (first === "s" && second) page = <SharePage id={second} />;
   else if (first === "join" && secret) page = <Join code={secret} />;
   else if (phase === "loading") page = <main className="door"><div className="door-in"><Mark /><p className="sub">{err || "Opening your chats…"}</p>{err && <button className="btn ghost" onClick={signOut}>Sign out</button>}</div></main>;
   else if (phase === "out") page = <Login />;
@@ -76,5 +80,5 @@ class Safe extends Component<{ children: ReactNode }, { bad: boolean }> {
 theme.apply();
 const vv = window.visualViewport, fitH = () => vv && document.documentElement.style.setProperty("--h", `${vv.height}px`);
 vv?.addEventListener("resize", fitH); fitH();
-if (first !== "s") { start(); if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/sw.js"); }
+if (first !== "s" && first !== "m") { start(); if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/sw.js"); }
 createRoot(document.getElementById("root")!).render(<Safe><App /></Safe>);

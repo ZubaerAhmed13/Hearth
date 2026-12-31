@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { fileUrl } from "../lib/files";
 
 const P: Record<string, string> = {
+  video: "M3 7.500h12v9H3zM15 11l6-3.500v9L15 13", videooff: "M6.500 7.500H15v9H3v-9M15 11l6-3.500v9L15 13M4 4l16 16", micoff: "M9 9v3a3 3 0 0 0 5 2.200M15 11V7a3 3 0 0 0-5.700-1.300M6 11.500a6 6 0 0 0 9.500 4.900M18 11.500a6 6 0 0 1-.5 2.400M12 17.500V21M4 4l16 16", flip: "M4 9a8 8 0 0 1 14-2l2 2M20 4.500V9h-4.500M20 15a8 8 0 0 1-14 2l-2-2M4 19.500V15h4.500", hang: "M4 14.500c0-4 3.600-6 8-6s8 2 8 6l-4.500 1-1-3a9 9 0 0 0-5 0l-1 3z", bubble: "M4 5h16v11H11l-4 4v-4H4z",
   back: "M15 5l-7 7 7 7", close: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14", send: "M4 12l16-8-6 17-3-7z", mic: "M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3zM6 11.5a6 6 0 0 0 12 0M12 17.5V21",
   search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.6-4.6", gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5", link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.700l1-1",
   smile: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM9 10v.5M15 10v.5M8.500 14a4.500 4.500 0 0 0 7 0", reply: "M9 7l-5 5 5 5M4 12h9a6 6 0 0 1 6 6", fwd: "M15 7l5 5-5 5M20 12h-9a6 6 0 0 0-6 6", copy: "M9 9h10v11H9zM5 15V4h10", edit: "M5 19h3.500L19 8.500 15.500 5 5 15.500z",
@@ -36,8 +37,8 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
     </dialog>
   );
 }
-export function Confirm({ title, text, yes, onYes, onClose }: { title: string; text: string; yes: string; onYes: () => void; onClose: () => void }) {
-  return <Sheet title={title} onClose={onClose}><p>{text}</p><div className="row end"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn danger" onClick={() => { onClose(); onYes(); }}>{yes}</button></div></Sheet>;
+export function Confirm({ title, text, yes, onYes, onClose, calm }: { title: string; text: string; yes: string; onYes: () => void; onClose: () => void; calm?: boolean }) {
+  return <Sheet title={title} onClose={onClose}><p>{text}</p><div className="row end"><button className="btn ghost" onClick={onClose}>Cancel</button><button className={`btn ${calm ? "" : "danger"}`} onClick={() => { onClose(); onYes(); }}>{yes}</button></div></Sheet>;
 }
 
 const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
