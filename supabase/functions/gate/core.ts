@@ -1,0 +1,121 @@
+// Joining by invite, password resets, QR sign-in and push notifications.
+// These are the only things that need the server key, so they live here.
+
+export type Env = { url: string; key: string; send: (sub: any, body: string, vapid: { publicKey: string; privateKey: string }) => Promise<number>; vapidKeys: () => { publicKey: string; privateKey: string } };
+
+export const emailOf = (username: string) => `${username}@hearth.invalid`;
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type", "access-control-allow-methods": "POST, OPTIONS" };
+const out = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
+const fail = (error: string, status = 400) => out({ error }, status);
+const rand = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+export async function handle(req: Request, env: Env): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (req.method !== "POST") return fail("bad_request", 405);
+  let b: any;
+  try { b = await req.json(); } catch { return fail("bad_request"); }
+
+  const head: Record<string, string> = { apikey: env.key, "content-type": "application/json" };
+  if (env.key.startsWith("ey")) head.authorization = `Bearer ${env.key}`;
+  const call = async (path: string, body?: unknown, method = "POST") => {
+    const r = await fetch(env.url + path, { method, headers: head, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text();
+    let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { ok: r.ok, status: r.status, data };
+  };
+  const rpc = async (fn: string, args: unknown) => {
+    const r = await call(`/rest/v1/rpc/${fn}`, args);
+    if (!r.ok) { const e: any = new Error(r.data?.message || "server_error"); e.known = !!r.data?.message; throw e; }
+    return r.data;
+  };
+  const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+  const goodPassword = (p: string) => p.length >= 8 && p.length <= 72;
+
+  try {
+    switch (b.a) {
+      case "check": {
+        const i = await rpc("svc_invite", { p_code: str(b.code) });
+        return i ? out({ kind: i.kind, name: i.name, username: i.username, from: i.from, first: i.first }) : fail("bad_invite", 404);
+      }
+      case "join": {
+        const username = str(b.username, 30).toLowerCase(), name = str(b.name, 40).trim(), pw = str(b.password, 100);
+        if (!/^[a-z0-9_.]{3,24}$/.test(username)) return fail("bad_username");
+        if (!name) return fail("bad_name");
+        if (!goodPassword(pw)) return fail("bad_password");
+        const inv = await rpc("svc_invite", { p_code: str(b.code) });
+        if (!inv || inv.kind !== "join") return fail("bad_invite", 404);
+        if (await rpc("svc_taken", { p_username: username })) return fail("username_taken", 409);
+        await rpc("svc_ticket", { p_code: str(b.code), p_email: emailOf(username) });
+        const u = await call("/auth/v1/admin/users", { email: emailOf(username), password: pw, email_confirm: true });
+        if (!u.ok) {
+          const t = JSON.stringify(u.data || "");
+          if (/exists|registered/i.test(t)) return fail("username_taken", 409);
+          if (/password/i.test(t)) return fail("bad_password");
+          console.error("create user", u.status, t); return fail("server_error", 500);
+        }
+        try { await rpc("svc_join", { p_code: str(b.code), p_user: u.data.id, p_username: username, p_name: name }); }
+        catch (e) { await call(`/auth/v1/admin/users/${u.data.id}`, undefined, "DELETE"); throw e; }
+        return out({ ok: true, email: emailOf(username) });
+      }
+      case "reset": {
+        const pw = str(b.password, 100);
+        if (!goodPassword(pw)) return fail("bad_password");
+        const inv = await rpc("svc_invite", { p_code: str(b.code) });
+        if (!inv || inv.kind !== "reset") return fail("bad_invite", 404);
+        const r = await call(`/auth/v1/admin/users/${inv.user}`, { password: pw }, "PUT");
+        if (!r.ok) return fail(/password/i.test(JSON.stringify(r.data)) ? "bad_password" : "server_error", 400);
+        await rpc("svc_use_reset", { p_code: str(b.code) });
+        return out({ ok: true, email: emailOf(inv.username) });
+      }
+      case "link_start": {
+        const code = rand(16), secret = rand(24);
+        await rpc("svc_link_start", { p_code: code, p_secret: secret, p_device: str(b.device, 60) });
+        return out({ code, secret });
+      }
+      case "link_poll": {
+        const r = await rpc("svc_link_claim", { p_code: str(b.code), p_secret: str(b.secret) });
+        if (r.state !== "ok") return out({ state: r.state });
+        if (!r.username) return out({ state: "expired" });
+        const g = await call("/auth/v1/admin/generate_link", { type: "magiclink", email: emailOf(r.username) });
+        const token = g.data?.hashed_token || g.data?.properties?.hashed_token;
+        if (!g.ok || !token) { console.error("link", g.status, g.data); return fail("server_error", 500); }
+        return out({ state: "ok", token });
+      }
+      case "push": {
+        const auth = req.headers.get("authorization") || "";
+        const me = await fetch(env.url + "/auth/v1/user", { headers: { apikey: env.key, authorization: auth } });
+        if (!me.ok) return fail("not_signed_in", 401);
+        const uid = (await me.json()).id;
+        const p = await rpc("svc_push", { p_message: Number(b.id), p_caller: uid });
+        if (!p || !p.subs.length) return out({ sent: 0 });
+        const keys = await vapid(rpc, env);
+        const label: Record<string, string> = { image: "Photo", video: "Video", audio: "Voice message", file: p.fname || "File" };
+        const text = p.kind === "text" ? p.body : [label[p.kind], p.body].filter(Boolean).join(": ");
+        const body = JSON.stringify({ chat: p.chat, title: p.title, body: p.from ? `${p.from}: ${text}` : text });
+        const gone: string[] = []; let sent = 0;
+        await Promise.all(p.subs.map(async (s: any) => {
+          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys).catch(() => 0);
+          if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++;
+        }));
+        if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
+        return out({ sent });
+      }
+      case "vapid": return out({ key: (await vapid(rpc, env)).publicKey });
+      default: return fail("bad_request");
+    }
+  } catch (e: any) {
+    if (e.known && /^[a-z_]{3,30}$/.test(e.message)) return fail(e.message, 400);
+    console.error(e); return fail("server_error", 500);
+  }
+}
+
+// Notification keys are made once, on first use, and never leave the server.
+async function vapid(rpc: (f: string, a: unknown) => Promise<any>, env: Env) {
+  let pair = await rpc("svc_config", { p_k: "vapid_pair" });
+  if (!pair) {
+    const k = env.vapidKeys();
+    pair = await rpc("svc_config", { p_k: "vapid_pair", p_v: JSON.stringify(k) });
+    await rpc("svc_config", { p_k: "vapid_public", p_v: JSON.parse(pair).publicKey });
+  }
+  return JSON.parse(pair) as { publicKey: string; privateKey: string };
+}

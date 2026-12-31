@@ -1,0 +1,49 @@
+import { useMemo, useRef, useState } from "react";
+import { type Chat, createGroup, get, guard, nameOf, openChat, other, photo, saveProfile, startDirect, title, toast, useStore } from "../lib/store";
+import { rpc } from "../lib/api";
+import { squareAvatar, upload } from "../lib/files";
+import { Avatar, Confirm, Icon, IconBtn, Sheet } from "./bits";
+
+export function PhotoPick({ id, name, value, group, onChange }: { id: string; name: string; value: string | null; group?: boolean; onChange: (v: string | null) => void }) {
+  const ref = useRef<HTMLInputElement>(null), [busy, setBusy] = useState(false);
+  const go = async (f?: File) => { if (!f) return; setBusy(true); const r = await guard(squareAvatar(f).then((b) => upload(b, "photo.jpg", "chat", () => {}).promise)); setBusy(false); if (r) onChange(r.id); };
+  return <div className="pp"><Avatar id={id} name={name || "?"} src={value} size={88} group={group} /><div className="row"><button type="button" className="btn small ghost" disabled={busy} onClick={() => ref.current!.click()}>{busy ? "Uploading…" : value ? "Change photo" : "Add photo"}</button>{value && <button type="button" className="btn small ghost" onClick={() => onChange(null)}>Remove</button>}</div><input ref={ref} type="file" accept="image/*" hidden onChange={(e) => { go(e.target.files?.[0]); e.target.value = ""; }} /></div>;
+}
+
+export function People({ skip = [], pick, sel }: { skip?: string[]; pick: (id: string) => void; sel?: string[] }) {
+  const members = useStore((s) => s.members), [q, setQ] = useState("");
+  const l = useMemo(() => Object.values(members).filter((m) => !m.disabled && !skip.includes(m.id) && (m.name + m.username).toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)), [members, q, skip]);
+  return <><input className="field" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />{!l.length && <p className="note">{q ? "Nobody found." : "Nobody else is here yet. Invite people from Settings."}</p>}<ul className="plain scroll">{l.map((m) => { const body = <><Avatar id={m.id} name={m.name} src={m.avatar} size={42} /><span><b>{m.id === get().me ? "Notes to yourself" : m.name}</b><small>{m.about || `@${m.username}`}</small></span></>; return <li key={m.id}>{sel ? <label className="person">{body}<input type="checkbox" checked={sel.includes(m.id)} onChange={() => pick(m.id)} /></label> : <button className="person" onClick={() => pick(m.id)}>{body}</button>}</li>; })}</ul></>;
+}
+
+export function NewChat({ onClose }: { onClose: () => void }) {
+  const [group, setGroup] = useState(false), [sel, setSel] = useState<string[]>([]), [name, setName] = useState(""), [av, setAv] = useState<string | null>(null), [busy, setBusy] = useState(false), me = get().me;
+  const make = async () => { setBusy(true); await guard(createGroup(name.trim(), sel, av).then(onClose)); setBusy(false); };
+  if (group) return <Sheet title="New group" onClose={onClose}><PhotoPick id={me} name={name} value={av} group onChange={setAv} /><input className="field" placeholder="Group name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Group name" /><People skip={[me]} sel={sel} pick={(id) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id])} /><button className="btn" disabled={!name.trim() || !sel.length || busy} onClick={make}>Create group{sel.length ? ` with ${sel.length}` : ""}</button></Sheet>;
+  return <Sheet title="New chat" onClose={onClose}><button className="person strong" onClick={() => setGroup(true)}><span className="av"><Icon n="people" /></span><span><b>New group</b></span></button><People pick={(id) => guard(startDirect(id).then(onClose))} /></Sheet>;
+}
+
+export function ChatInfo({ c, onClose }: { c: Chat; onClose: () => void }) {
+  const me = get().me, admin = c.kind === "group" && c.members.some((m) => m.u === me && m.role === "admin"), o = other(c), members = useStore((s) => s.members);
+  const [name, setName] = useState(c.name ?? ""), [add, setAdd] = useState<string[] | null>(null), [ask, setAsk] = useState<null | { title: string; text: string; yes: string; go: () => void }>(null), [who, setWho] = useState<string | null>(null);
+  const prefs = (muted: boolean, pinned: boolean) => guard(rpc("chat_prefs", { p_chat: c.id, p_muted: muted, p_pinned: pinned }));
+  if (add) return <Sheet title="Add people" onClose={() => setAdd(null)}><People skip={c.members.map((m) => m.u)} sel={add} pick={(id) => setAdd(add.includes(id) ? add.filter((x) => x !== id) : [...add, id])} /><button className="btn" disabled={!add.length} onClick={() => { guard(rpc("add_members", { p_chat: c.id, p_users: add })); setAdd(null); }}>Add to group</button></Sheet>;
+  return (
+    <Sheet title={c.kind === "group" ? "Group" : "Contact"} onClose={onClose}>
+      {admin ? <><PhotoPick id={c.id} name={c.name ?? ""} value={c.avatar} group onChange={(v) => guard(rpc("update_group", { p_chat: c.id, p_name: c.name, p_avatar: v }))} /><form className="row" onSubmit={(e) => { e.preventDefault(); guard(rpc("update_group", { p_chat: c.id, p_name: name, p_avatar: c.avatar })); }}><input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Group name" /><button className="btn small" disabled={!name.trim() || name.trim() === c.name}>Save</button></form></>
+        : <div className="pp"><Avatar id={o?.id ?? c.id} name={title(c)} src={photo(c)} size={96} group={c.kind === "group"} /><h3>{title(c)}</h3>{c.kind === "direct" && o && <p className="sub">@{o.username}{o.about && <><br />{o.about}</>}</p>}</div>}
+      <label className="check"><span>Mute notifications</span><input type="checkbox" className="sw" checked={c.muted} onChange={(e) => prefs(e.target.checked, c.pinned)} /></label>
+      <label className="check"><span>Pin to top</span><input type="checkbox" className="sw" checked={c.pinned} onChange={(e) => prefs(c.muted, e.target.checked)} /></label>
+      {c.kind === "group" && <><h3 className="cap">{c.members.length} members</h3><ul className="plain">{c.members.map((m) => <li key={m.u} className="person"><Avatar id={m.u} name={nameOf(m.u)} src={members[m.u]?.avatar} size={40} /><span><b>{nameOf(m.u)}</b>{m.role === "admin" && <small>Admin</small>}</span>{m.u !== me && <IconBtn n="dots" label={`Options for ${nameOf(m.u)}`} onClick={() => setWho(who === m.u ? null : m.u)} />}
+        {who === m.u && <div className="opts"><button className="btn small ghost" onClick={() => guard(startDirect(m.u).then(onClose))}>Message</button>{admin && <><button className="btn small ghost" onClick={() => { setWho(null); guard(rpc("set_admin", { p_chat: c.id, p_user: m.u, p_on: m.role !== "admin" })); }}>{m.role === "admin" ? "Remove as admin" : "Make admin"}</button><button className="btn small ghost red" onClick={() => { setWho(null); setAsk({ title: `Remove ${nameOf(m.u)}?`, text: "They will no longer see this group.", yes: "Remove", go: () => guard(rpc("remove_member", { p_chat: c.id, p_user: m.u })) }); }}>Remove</button></>}</div>}</li>)}</ul>{admin && <button className="btn ghost" onClick={() => setAdd([])}>Add people</button>}</>}
+      <div className="stack"><button className="btn ghost red" onClick={() => setAsk({ title: "Clear this chat?", text: "All messages disappear for you. Other people keep them.", yes: "Clear chat", go: () => guard(rpc("clear_chat", { p_chat: c.id })) })}>Clear chat</button>
+        {c.kind === "group" && <button className="btn ghost red" onClick={() => setAsk({ title: "Leave this group?", text: "You will no longer see its messages.", yes: "Leave", go: () => { onClose(); openChat(null); guard(rpc("remove_member", { p_chat: c.id, p_user: me })); } })}>Leave group</button>}</div>
+      {ask && <Confirm title={ask.title} text={ask.text} yes={ask.yes} onYes={ask.go} onClose={() => setAsk(null)} />}
+    </Sheet>
+  );
+}
+
+export function Profile({ onDone }: { onDone: () => void }) {
+  const m = useStore((s) => s.members[s.me]), [name, setName] = useState(m.name), [about, setAbout] = useState(m.about), [av, setAv] = useState(m.avatar);
+  return <form className="stack" onSubmit={(e) => { e.preventDefault(); guard(saveProfile(name, about, av).then(() => { toast("Profile saved"); onDone(); })); }}><PhotoPick id={m.id} name={name} value={av} onChange={setAv} /><label>Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required /></label><label>About<input value={about} onChange={(e) => setAbout(e.target.value)} maxLength={140} placeholder="A few words about you" /></label><button className="btn" disabled={!name.trim()}>Save</button></form>;
+}

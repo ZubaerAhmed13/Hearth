@@ -1,0 +1,14 @@
+#!/bin/bash
+# Starts a clean test copy of everything on this machine.
+cd "$(dirname "$0")/.."; export PGPASSWORD=pg
+[ -f /tmp/hearth.pids ] && for p in $(cat /tmp/hearth.pids); do kill -- -$p 2>/dev/null; done; sleep 2
+su postgres -c "psql -qc 'drop database if exists hearth with (force)' -c 'create database hearth'"
+psql -h localhost -U postgres hearth -q -v ON_ERROR_STOP=1 -f test/stub.sql -f supabase/001_schema.sql
+psql -h localhost -U postgres hearth -qc "insert into app.invites(code_hash,kind,max_uses,expires_at) values (app.hash('$(printf 'a%.0s' {1..32})'),'join',1,now()+interval '1 day')"
+VITE_SUPABASE_URL=http://127.0.0.1:9999 npx vite build --outDir dist-test --logLevel error
+sed -i 's#connect-src .self.#& http://127.0.0.1:9999 ws://127.0.0.1:9999#' dist-test/_headers
+node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("wrangler.jsonc","utf8"));c.main="../worker/index.ts";c.assets.directory="../dist-test";c.vars.SUPABASE_URL="http://127.0.0.1:9999";if(process.env.CAPS)c.vars.TEST_CAPS=process.env.CAPS;fs.writeFileSync("test/wrangler.test.json",JSON.stringify(c))'
+rm -rf test/.wrangler
+setsid node test/fake-supabase.ts > /tmp/fake.log 2>&1 & echo $! > /tmp/hearth.pids
+setsid npx wrangler dev -c test/wrangler.test.json --port 8787 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 & echo $! >> /tmp/hearth.pids
+for i in {1..40}; do curl -s --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:9999/_pushes && curl -s --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:8787/ && break; sleep 1; done; tail -3 /tmp/wrangler.log; cat /tmp/fake.log
