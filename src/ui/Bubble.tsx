@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks } from "../lib/store";
 import { type FileInfo, clock, fileUrl, size } from "../lib/files";
-import { hhmm, hue, Icon, until } from "./bits";
+import { Avatar, hhmm, Icon, tint, until } from "./bits";
 
 const LINK = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}$`);
@@ -63,15 +63,16 @@ export const Bubble = memo(function Bubble({ m, chat, first, last, flash, onMenu
   const dead = msg?.deleted, big = !dead && m.kind === "text" && !m.reply && /^(\p{Extended_Pictographic}|\p{Emoji_Component}){1,8}$/u.test(m.body) && /\p{Extended_Pictographic}/u.test(m.body) && [...new Intl.Segmenter().segment(m.body)].length <= 3;
   const groups = new Map<string, string[]>(); msg?.reactions.forEach((r) => groups.set(r.e, [...(groups.get(r.e) ?? []), r.u]));
   return (
-    <div className={`line ${own ? "own" : ""} ${first ? "first" : ""} ${last ? "last" : ""} ${flash ? "flash" : ""}`} id={msg ? `m${msg.id}` : undefined}>
+    <div className={`line ${own ? "own" : ""} ${first ? "first" : ""} ${last ? "last" : ""} ${flash ? "flash" : ""} ${chat.kind === "group" && !own ? "grp" : ""} ${groups.size ? "hasr" : ""}`} id={msg ? `m${msg.id}` : undefined}>
+      {chat.kind === "group" && !own && last && <span className="lav"><Avatar id={msg!.sender} name={nameOf(msg!.sender)} src={get().members[msg!.sender]?.avatar} size={30} /></span>}
       <div ref={el} className={`bub ${big ? "big" : ""} ${dead ? "dead" : ""} k-${m.kind}`}
         onContextMenu={(e) => { if (!msg || (e.target as Element).closest("a")) return; e.preventDefault(); onMenu(msg, e.clientX, e.clientY); }}
         onTouchStart={(e) => { if (!msg) return; const t = e.touches[0]; drag.current = { x: t.clientX, y: t.clientY, dx: 0, on: false }; hold.current = window.setTimeout(() => { drag.current = null; slide(0); navigator.vibrate?.(12); onMenu(msg, t.clientX, t.clientY); }, 430); }}
         onTouchMove={(e) => { const d = drag.current; if (!d) return; const t = e.touches[0], dx = t.clientX - d.x, dy = t.clientY - d.y; if (Math.abs(dx) > 8 || Math.abs(dy) > 8) clearTimeout(hold.current); if (!d.on && Math.abs(dy) > 12) { drag.current = null; return; } if (dx > 14 && !dead) { d.on = true; d.dx = Math.min(80, dx - 14); slide(d.dx); } }}
         onTouchEnd={(e) => { clearTimeout(hold.current); const d = drag.current; drag.current = null; slide(0); if (d?.on) { e.preventDefault(); if (d.dx > 55 && msg) onReply(msg); } }} onTouchCancel={() => { clearTimeout(hold.current); drag.current = null; slide(0); }}>
-        {chat.kind === "group" && !own && first && <div className="who" style={{ "--c": hue(msg!.sender) } as any}>{nameOf(msg!.sender)}</div>}
+        {chat.kind === "group" && !own && first && <div className="who" style={tint(msg!.sender)}>{nameOf(msg!.sender)}</div>}
         {!dead && m.fwd && <div className="fwd"><Icon n="fwd" s={14} />Forwarded</div>}
-        {!dead && m.reply && <button className="quote" style={{ "--c": hue(m.reply.sender) } as any} onClick={() => onJump(m.reply!.id)}><b>{nameOf(m.reply.sender)}</b><span>{m.reply.deleted ? "Message deleted" : m.reply.body || kindWord(m.reply.kind, m.reply.fname)}</span></button>}
+        {!dead && m.reply && <button className="quote" style={tint(m.reply.sender)} onClick={() => onJump(m.reply!.id)}><b>{nameOf(m.reply.sender)}</b><span>{m.reply.deleted ? "Message deleted" : m.reply.body || kindWord(m.reply.kind, m.reply.fname)}</span></button>}
         {dead ? <span className="txt">{own ? "You deleted this message" : "This message was deleted"}</span> : <>
           {(m.kind === "image" || m.kind === "video") && <Media m={m} onView={onView} />}
           {m.kind === "audio" && <Voice f={m.file!} src={pend ? pend.preview! : fileUrl(m.file as FileInfo)} />}

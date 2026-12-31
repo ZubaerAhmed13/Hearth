@@ -1,29 +1,32 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { ArrowBendUpLeft, ArrowBendUpRight, Bell, BellSlash, Camera, CameraRotate, CaretDown, CaretLeft, CaretRight, ChatCircleText, ChatsCircle, Check, Copy, DotsThree, DownloadSimple, FileText, FolderSimple, GearSix, HandPalm, HardDrives, type Icon as PI, type IconWeight, ImageSquare, Info, Key, LinkSimple, MagnifyingGlass, Microphone, MicrophoneSlash, MonitorArrowUp, MoonStars, NotePencil, PaperPlaneRight, Pause, PencilSimple, PhoneDisconnect, Play, Plus, PushPin, QrCode, ShareNetwork, SignOut, Smiley, SunDim, Trash, UserCircle, UserPlus, UsersThree, VideoCamera, VideoCameraSlash, X } from "@phosphor-icons/react";
 import { fileUrl } from "../lib/files";
 
-const P: Record<string, string> = {
-  video: "M3 7.500h12v9H3zM15 11l6-3.500v9L15 13", videooff: "M6.500 7.500H15v9H3v-9M15 11l6-3.500v9L15 13M4 4l16 16", micoff: "M9 9v3a3 3 0 0 0 5 2.200M15 11V7a3 3 0 0 0-5.700-1.300M6 11.500a6 6 0 0 0 9.500 4.900M18 11.500a6 6 0 0 1-.5 2.400M12 17.500V21M4 4l16 16", flip: "M4 9a8 8 0 0 1 14-2l2 2M20 4.500V9h-4.500M20 15a8 8 0 0 1-14 2l-2-2M4 19.500V15h4.500", hang: "M4 14.500c0-4 3.600-6 8-6s8 2 8 6l-4.500 1-1-3a9 9 0 0 0-5 0l-1 3z", bubble: "M4 5h16v11H11l-4 4v-4H4z",
-  back: "M15 5l-7 7 7 7", close: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14", send: "M4 12l16-8-6 17-3-7z", mic: "M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3zM6 11.5a6 6 0 0 0 12 0M12 17.5V21",
-  search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.6-4.6", gear: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5", link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.700l1-1",
-  smile: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM9 10v.5M15 10v.5M8.500 14a4.500 4.500 0 0 0 7 0", reply: "M9 7l-5 5 5 5M4 12h9a6 6 0 0 1 6 6", fwd: "M15 7l5 5-5 5M20 12h-9a6 6 0 0 0-6 6", copy: "M9 9h10v11H9zM5 15V4h10", edit: "M5 19h3.500L19 8.500 15.500 5 5 15.500z",
-  trash: "M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13", info: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8v.2", down: "M6 9l6 6 6-6", file: "M7 3h7l4 4v14H7zM14 3v4h4", image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9v.1", camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-  get: "M12 4v11M7 11l5 5 5-5M5 20h14", play: "M8 5l11 7-11 7z", pause: "M8 5v14M16 5v14", people: "M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3 19c0-3 2.700-5 6-5s6 2 6 5M16 5.500a3 3 0 0 1 0 5.500M18 14.500c1.900.7 3 2.300 3 4.500", mute: "M18 15V10a6 6 0 0 0-9-5.200M6 10v5l-2 2h13M10 20h4M4 4l16 16", pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7", check: "M5 12.500l4.500 4.500L19 7", dots: "M12 6v.1M12 12v.1M12 18v.1", bell: "M6 10a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 20h4", out: "M10 5H5v14h5M14 8l4 4-4 4M18 12H9", box: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", share: "M12 15V4M8 7.500L12 4l4 3.500M6 11H5v9h14v-9h-1", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400", screen: "M4 5h16v11H4zM9 20h6M12 16v4",
+const I: Record<string, PI> = {
+  back: CaretLeft, close: X, plus: Plus, send: PaperPlaneRight, mic: Microphone, micoff: MicrophoneSlash, video: VideoCamera, videooff: VideoCameraSlash, search: MagnifyingGlass, gear: GearSix, link: LinkSimple, smile: Smiley, reply: ArrowBendUpLeft, fwd: ArrowBendUpRight, copy: Copy, edit: PencilSimple, write: NotePencil, trash: Trash, info: Info, down: CaretDown, right: CaretRight,
+  file: FileText, image: ImageSquare, camera: Camera, get: DownloadSimple, play: Play, pause: Pause, people: UsersThree, person: UserCircle, invite: UserPlus, mute: BellSlash, pin: PushPin, check: Check, dots: DotsThree, bell: Bell, out: SignOut, box: HardDrives, share: ShareNetwork, screen: MonitorArrowUp, flip: CameraRotate, hang: PhoneDisconnect, bubble: ChatCircleText, chats: ChatsCircle, folder: FolderSimple, sun: SunDim, moon: MoonStars, qr: QrCode, hand: HandPalm, key: Key,
 };
-export const Icon = ({ n, s = 22 }: { n: string; s?: number }) => (
-  <svg width={s} height={s} viewBox="0 0 24 24" fill={n === "play" || n === "send" ? "currentColor" : "none"} stroke="currentColor" strokeWidth={n === "dots" ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n]} /></svg>
-);
-export const IconBtn = ({ n, label, onClick, className = "", ...r }: { n: string; label: string; onClick?: () => void; className?: string; disabled?: boolean }) => (
-  <button type="button" className={`ib ${className}`} aria-label={label} title={label} onClick={onClick} {...r}><Icon n={n} /></button>
+export const Icon = ({ n, s = 22, w = "regular" }: { n: string; s?: number; w?: IconWeight }) => { const C = I[n] ?? Info; return <C size={s} weight={["play", "pause", "send"].includes(n) ? "fill" : w} aria-hidden="true" />; };
+export const IconBtn = ({ n, label, onClick, className = "", w, ...r }: { n: string; label: string; onClick?: () => void; className?: string; disabled?: boolean; w?: IconWeight }) => (
+  <button type="button" className={`ib ${className}`} aria-label={label} title={label} onClick={onClick} {...r}><Icon n={n} w={w} /></button>
 );
 
-const HUES = ["#a83f2a", "#8a5a00", "#3d7036", "#17706e", "#2f5f9e", "#6a4aa5", "#a13a72", "#5f5a50"];
-export const hue = (s: string) => HUES[[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
+/** Everyone keeps one colour everywhere: picture, name, chat background and meeting tile. */
+const TINTS = [["#ffc4b8", "#8c2a14"], ["#bcdcff", "#134a8c"], ["#c3e9b8", "#26591c"], ["#ffc7e2", "#8b1a58"], ["#a9e8dc", "#0b5a50"], ["#d6ccff", "#47309a"], ["#ffcf9c", "#7a4200"], ["#efc4f5", "#6d1f7c"], ["#b3e6f5", "#0d5468"], ["#d9e39a", "#4d5709"]];
+const mix = (id: string) => { let h = 2166136261; for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; };
+const taken = new Map<string, number>();
+/** Hands out colours so that two people only share one when there are more people than colours. */
+export function colourPeople(ids: string[]) {
+  taken.clear(); const n = TINTS.length;
+  [...ids].sort().forEach((id, i) => { const used = new Set([...taken.values()].slice(Math.floor(i / n) * n)); let k = mix(id) % n; while (used.has(k)) k = (k + 1) % n; taken.set(id, k); });
+}
+export const tint = (id: string) => { const [a, b] = TINTS[taken.get(id) ?? mix(id) % TINTS.length]; return { "--pc": a, "--pi": b } as CSSProperties; };
 export const Avatar = ({ id, name, src, size = 46, group }: { id: string; name: string; src?: string | null; size?: number; group?: boolean }) => {
   const [bad, setBad] = useState(false);
   useEffect(() => setBad(false), [src]);
   return (
-    <span className="av" style={{ width: size, height: size, fontSize: size * 0.4, background: hue(id) }} aria-hidden="true">
-      {src && !bad ? <img src={fileUrl({ id: src })} alt="" onError={() => setBad(true)} /> : group ? <Icon n="people" s={size * 0.5} /> : [...name.trim()][0]?.toUpperCase() ?? "?"}
+    <span className="av" style={{ ...tint(id), width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
+      {src && !bad ? <img src={fileUrl({ id: src })} alt="" onError={() => setBad(true)} /> : group ? <Icon n="people" s={size * 0.52} w="fill" /> : [...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
 };

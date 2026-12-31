@@ -3,7 +3,7 @@ import { type Chat, type Msg, type Pending, type Reply, edit, forward, get, guar
 import { type Prepared, CHAT_MAX, LINK_MAX, Recorder, clock, fileUrl, prepare, size } from "../lib/files";
 import { rpc } from "../lib/api";
 import { Bubble, kindWord, preview, readOf, sysText, tickOf } from "./Bubble";
-import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, day, hhmm, when } from "./bits";
+import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, day, hhmm, tint, when } from "./bits";
 import { ChatInfo } from "./Info";
 import { newMeeting } from "./Settings";
 
@@ -68,10 +68,10 @@ export function ChatView({ id }: { id: string }) {
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
   let newShown = false;
   return (
-    <section className="chat" aria-label={`Chat with ${title(c)}`} onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }} onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(false); files(e.dataTransfer.files); } }}>
+    <section className="chat" style={tint(c.kind === "group" ? c.id : other(c)?.id ?? c.id)} aria-label={`Chat with ${title(c)}`} onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }} onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(false); files(e.dataTransfer.files); } }}>
       <header className="bar">
         <IconBtn n="back" label="Back to chats" className="onlyphone" onClick={() => history.state?.chat ? history.back() : openChat(null)} />
-        <button className="peer" onClick={() => setInfo(true)}><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={40} group={c.kind === "group"} /><span><b>{title(c)}</b><Status c={c} /></span></button>
+        <button className="peer" onClick={() => setInfo(true)}><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={42} group={c.kind === "group"} /><span><b>{title(c)}</b><Status c={c} /></span></button>
         <IconBtn n="video" label="Start a meeting" onClick={() => setMeet(true)} />
         <IconBtn n="search" label="Search in this chat" onClick={() => setFind(true)} />
       </header>
@@ -79,7 +79,7 @@ export function ChatView({ id }: { id: string }) {
         <div className="col">
           {!list && <p className="note">Loading messages…</p>}
           {list && !end && <p className="note">Loading older messages…</p>}
-          {list && end && !rows.length && <p className="note">No messages yet. Say hello.</p>}
+          {list && end && !rows.length && <div className="hello"><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={104} group={c.kind === "group"} /><h2>{title(c)}</h2><p>No messages yet.</p><button className="btn" onClick={() => sendText(id, "👋", null)}>Send a wave 👋</button></div>}
           {rows.map((m, i) => {
             const p = rows[i - 1], n = rows[i + 1], who = (x?: Msg | Pending) => (!x ? "" : x.kind === "system" ? "~" : "state" in x ? get().me : x.sender);
             const nd = !p || new Date(p.at).toDateString() !== new Date(m.at).toDateString(), near = (a?: Msg | Pending, b?: Msg | Pending) => !!a && !!b && who(a) === who(b) && Math.abs(a.at - b.at) < 300_000;
@@ -218,7 +218,7 @@ function Composer({ c, reply, editing, clear, onFiles }: { c: Chat; reply: Reply
     <footer className="comp">
       {(reply || editing) && <div className="ctx"><Icon n={editing ? "edit" : "reply"} s={18} /><span><b>{editing ? "Edit message" : `Reply to ${nameOf(reply!.sender)}`}</b><small>{editing ? editing.body || kindWord(editing.kind) : reply!.body || kindWord(reply!.kind, reply!.fname)}</small></span><IconBtn n="close" label="Cancel" onClick={stop} /></div>}
       {emo && <div className="emo">{EMOJI.map((e) => <button key={e} onClick={() => put(e)}>{e}</button>)}</div>}
-      {att && <div className="att"><button onClick={() => { setAtt(false); pic.current!.click(); }}><Icon n="image" />Photos and videos</button>{touch && <button onClick={() => { setAtt(false); cam.current!.click(); }}><Icon n="camera" />Camera</button>}<button onClick={() => { setAtt(false); any.current!.click(); }}><Icon n="file" />File, up to 3 GB</button></div>}
+      {att && <div className="att"><button onClick={() => { setAtt(false); pic.current!.click(); }}><i className="ai a1"><Icon n="image" w="fill" /></i>Photos and videos</button>{touch && <button onClick={() => { setAtt(false); cam.current!.click(); }}><i className="ai a2"><Icon n="camera" w="fill" /></i>Camera</button>}<button onClick={() => { setAtt(false); any.current!.click(); }}><i className="ai a3"><Icon n="file" w="fill" /></i>File, up to 3 GB</button></div>}
       {!editing && <IconBtn n="plus" label="Attach" className={att ? "on" : ""} onClick={() => { setAtt(!att); setEmo(false); }} />}
       <div className="inp"><textarea ref={ta} rows={1} value={t} placeholder="Message" aria-label="Message" enterKeyHint={touch ? "enter" : "send"} onPaste={paste} onChange={(e) => { setT(e.target.value); if (e.target.value && !editing) sayTyping(c.id); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape") stop(); }} /><IconBtn n="smile" label="Emoji" onClick={() => { setEmo(!emo); setAtt(false); }} /></div>
