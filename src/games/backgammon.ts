@@ -26,7 +26,7 @@ function worth(s: P, t: number): number { const g = sgn(t), foe = 1 - t; let v =
   return v; }
 function best(s: Backgammon, t: number, memo: Map<string, number>): number { const l = steps(s); if (!l.length) return worth(s, t); const k = s.p.join() + s.bar + s.off + s.d; const h = memo.get(k); if (h !== undefined) return h; let top = -1e9; for (const m of l) { const d = s.d.slice(); d.splice(d.indexOf(m.x), 1); top = Math.max(top, best({ ...step(s, t, m.f, m.t), d }, t, memo)); } memo.set(k, top); return top; }
 export const backgammon: Rules<Backgammon, BackMove> = {
-  id: "backgammon", min: 2, max: 2,
+  id: "backgammon", luck: true, min: 2, max: 2,
   start: (_n, _o, rnd) => { const p = Array(24).fill(0); [[23, 2], [12, 5], [7, 3], [5, 5]].forEach(([i, c]) => { p[i] = c; p[23 - i] = -c; }); let a = 0, b = 0; while (a === b) { a = die(rnd); b = die(rnd); } return { p, bar: [0, 0], off: [0, 0], t: a > b ? 0 : 1, d: [a, b], roll: [a, b], l: [], n: 0 }; },
   turn: (s) => [s.t], list(s, seat) { if (seat !== s.t) return []; const seen = new Set<string>(); return steps(s).filter((m) => { const k = `${m.f}.${m.t}`; return seen.has(k) ? false : !!seen.add(k); }).map(({ f, t }) => ({ f, t })); },
   play(s, seat, m, rnd) { const o = seat === s.t && steps(s).filter((x) => x.f === m?.f && x.t === m?.t).sort((a, b) => a.x - b.x)[0]; if (!o) return bad(); const d = s.d.slice(); d.splice(d.indexOf(o.x), 1); const fresh = s.d.length === s.roll.length, n: Backgammon = { ...step(s, seat, m.f, m.t), d, l: [...(fresh ? [] : s.l), { f: m.f, t: m.t, s: seat }], skip: undefined }; return n.off[seat] === 15 || steps(n).length ? n : next(n, rnd); },

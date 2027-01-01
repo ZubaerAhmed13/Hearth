@@ -1,5 +1,6 @@
 // The little picture of each game.
 import { Bone1, ChessMan, Die, Disc, LUDO } from "./boards";
+import { DCard, PCard, SCard, SCOL, Tent as Stall } from "./cards";
 import { INFO } from "./meta";
 const P: Record<string, () => React.ReactNode> = {
   chess: () => <><g className="chess">{[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} x={i % 2 ? -0.2 + Math.floor(i / 2) * 2 + 1 : -0.2 + Math.floor(i / 2) * 2} y={i % 2 ? 2 : 2} width={1} height={1} className={i % 2 ? "dk" : "lt"} />)}<ChessMan p="n" x={0.35} y={0.5} s={1.9} /><ChessMan p="Q" x={2.2} y={0.15} s={2.3} /></g></>,
@@ -10,6 +11,10 @@ const P: Record<string, () => React.ReactNode> = {
   sea: () => <g className="sea"><rect x={0.3} y={0.3} width={4.3} height={2.8} rx={0.25} className="water" />{[0.9, 1.7, 2.5].map((y) => <path key={y} d={`M.3 ${y} q.55 -.2 1.1 0 t1.1 0 t1.1 0 t1 0`} className="wv" />)}<g transform="translate(.7 1.1)" className="ship"><path d="M.1 .5 Q.15 .1 .6 .1 H2.3 Q2.9 .15 3.1 .5 Q2.9 .85 2.3 .9 H.6 Q.15 .9 .1 .5Z" className="hull" />{[0.8, 1.5, 2.2].map((x) => <circle key={x} cx={x} cy={0.5} r={0.16} className="gun" />)}</g><path d="M3.3 .75 l.14 .28 .32-.12 -.1 .32 .28 .14 -.3 .16 .1 .3 -.3-.08 -.14 .28 -.14-.28 -.32 .08 .12-.3 -.3-.14 .3-.14 -.1-.34 .32 .14Z" className="boom" /></g>,
   ludo: () => <g className="ludo">{LUDO.map((c, i) => <rect key={c} x={0.75 + (i === 1 || i === 2 ? 1.75 : 0)} y={0.15 + (i > 1 ? 1.55 : 0)} width={1.65} height={1.45} rx={0.3} fill={c} />)}<g transform="translate(1.05 .35) scale(1.05)">{[[0, 0, 0], [1.7, 1.15, 2]].map(([x, y, c]) => <path key={c} transform={`translate(${x} ${y})`} d="M.5 .02 a.2 .2 0 0 1 .11 .37 Q.66 .62 .8 .78 Q.8 .92 .5 .92 Q.2 .92 .2 .78 Q.34 .62 .39 .39 A.2 .2 0 0 1 .5 .02Z" fill="#fff" />)}</g><Die n={6} x={2.02} y={1.15} s={0.95} cls="d0" /></g>,
   dominoes: () => <><Bone1 t={[6, 4]} x={1.75} y={2.15} r={-14} s={1.15} /><Bone1 t={[3, 5]} x={3.2} y={1.2} r={68} s={1.15} /></>,
+  poker: () => <>{[[50, 1.15, 0.75, -14], [46, 2.05, 0.5, 0], [41, 2.95, 0.72, 14]].map(([c, x, y, r]) => <g key={c} transform={`translate(${x} ${y}) rotate(${r} .5 .9) scale(.0215 .0215)`}><PCard c={c} /></g>)}<g transform="translate(.55 2.35)">{[0, 0.22, 0.44].map((y) => <g key={y}><ellipse cx={0.45} cy={0.62 - y} rx={0.45} ry={0.2} fill="#9c1f35" /><ellipse cx={0.45} cy={0.55 - y} rx={0.45} ry={0.2} fill="#e8505b" stroke="#fff" strokeWidth={0.05} strokeDasharray=".16 .12" /></g>)}</g></>,
+  sparks: () => <>{[[3, 0.75, 0.95, -16], [47, 1.75, 0.6, -4], [99, 2.85, 0.75, 12]].map(([c, x, y, r]) => <g key={c} transform={`translate(${x} ${y}) rotate(${r} .5 .9) scale(.0245 .0245)`}><SCard c={c} /></g>)}</>,
+  dragon: () => <>{([["4", 0.75, 0.95, -15], ["L", 2.95, 0.9, 14], ["D", 1.75, 0.45, 0]] as const).map(([c, x, y, r]) => <g key={c} transform={`translate(${x} ${y}) rotate(${r} .5 .9) scale(.0255 .0255)`}><DCard c={c} /></g>)}</>,
+  bazaar: () => <>{[0, 2, 7].map((c, i) => <g key={c} transform={`translate(${0.45 + i * 1.3} ${i === 1 ? 0.35 : 0.95}) scale(${i === 1 ? 1.75 : 1.4})`}><Stall c={SCOL[c]} /></g>)}</>,
 };
 export const Art = ({ k }: { k: string }) => <svg viewBox="0 0 4.9 3.4" aria-hidden="true" className="art brd">{P[k]?.()}</svg>;
 export const tileBg = (k: string) => ({ background: `linear-gradient(150deg, ${INFO[k].bg[0]}, ${INFO[k].bg[1]})` });

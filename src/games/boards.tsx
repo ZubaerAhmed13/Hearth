@@ -33,10 +33,10 @@ function useHand(c: Cell, where: (x: number, y: number) => number) {
     onPointerUp: (e: PointerEvent<SVGSVGElement>) => { if (!drag) return; const [x, y] = spot(e), i = where(x, y); setDrag(null); if (drag.far && i >= 0 && c.to(i)) c.go(i); }, onPointerCancel: () => setDrag(null) } };
 }
 /** Invisible buttons over the squares, for keyboards and screen readers. */
-const Key = ({ x, y, w = 1, h = 1, label, go, off }: { x: number; y: number; w?: number; h?: number; label: string; go: () => void; off?: boolean }) => <rect x={x} y={y} width={w} height={h} fill="transparent" role="button" aria-label={label} aria-disabled={off || undefined} tabIndex={off ? -1 : 0} className="key" onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }} />;
-const Svg = ({ w, h, children, label, ...r }: { w: number; h: number; children: ReactNode; label: string } & Record<string, any>) => <svg className="brd" viewBox={`0 0 ${w} ${h}`} role="group" aria-label={label} style={{ aspectRatio: `${w} / ${h}` }} {...r}>{children}</svg>;
+export const Key = ({ x, y, w = 1, h = 1, label, go, off }: { x: number; y: number; w?: number; h?: number; label: string; go: () => void; off?: boolean }) => <rect x={x} y={y} width={w} height={h} fill="transparent" role="button" aria-label={label} aria-disabled={off || undefined} tabIndex={off ? -1 : 0} className="key" onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }} />;
+export const Svg = ({ w, h, children, label, ...r }: { w: number; h: number; children: ReactNode; label: string } & Record<string, any>) => <svg className="brd" viewBox={`0 0 ${w} ${h}`} role="group" aria-label={label} style={{ aspectRatio: `${w} / ${h}` }} {...r}>{children}</svg>;
 /** A sound when something new happened, but not for the first picture. */
-const useSound = (key: unknown, f: () => void) => { const was = useRef(key); useEffect(() => { if (was.current !== key) { was.current = key; f(); } }, [key]); };
+export const useSound = (key: unknown, f: () => void) => { const was = useRef(key); useEffect(() => { if (was.current !== key) { was.current = key; f(); } }, [key]); };
 
 // ---------------------------------------------------------------- chess
 const BASE = "M27 91 q-4 0-4-4 v-3 q0-6 8-7 h38 q8 1 8 7 v3 q0 4-4 4Z";
@@ -197,4 +197,3 @@ export function DominoesBoard({ s, seat, on, play, names }: BoardP<Dominoes>) {
     <div className="bact"><p>{s.l?.a === "draw" && !on ? `${names[s.l.s]} draws` : s.l?.a === "pass" ? `${names[s.l.s]} passes` : `${s.pile.length} left to draw`}{s.to && !s.show ? `. ${s.pts.map((p, i) => `${names[i]} ${p}`).join(", ")}` : ""}</p>{act && <button className="btn small" onClick={() => play(act)}>{act === "draw" ? "Draw" : act === "pass" ? "Pass" : "Next round"}</button>}</div>
     {seat !== null && !s.out[seat] && <div className="hand" role="group" aria-label="Your tiles">{mine.map((t, i) => { const ok = fits.some((m) => m.i === i); return <button key={t.join()} className={`${ok ? "can" : ""} ${sel === i ? "sel" : ""}`} disabled={!ok} onClick={() => tap(i)} aria-label={`Tile ${t[0]} ${t[1]}`}><svg viewBox="-.55 -1.05 1.1 2.15"><Bone1 t={t} x={0} y={0} r={90} /></svg></button>; })}</div>}</div>;
 }
-export const BOARDS: Record<string, (p: BoardP<any>) => ReactNode> = { chess: ChessBoard, checkers: CheckersBoard, four: FourBoard, go: GoBoard, backgammon: BackgammonBoard, sea: SeaBoard, ludo: LudoBoard, dominoes: DominoesBoard };

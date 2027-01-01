@@ -5,20 +5,20 @@ import { type ApiError, filesApi, rpc, words } from "../lib/api";
 import { toast, useStore } from "../lib/store";
 import { Call } from "../meet/call";
 import { Sound, token } from "../meet/parts";
-import { BOARDS, LUDO } from "./boards";
+import { BOARDS } from "./all"; import { LUDO } from "./boards"; import { WHO } from "./cards";
 import { type Chair, type Drive, Remote, type TView } from "./drive";
-import { BADGES, CLOCKS, INFO, LEVELS, whyText } from "./meta";
+import { BADGES, CLOCKS, EXTRA, INFO, LEVELS, TAG, whyText } from "./meta";
 import { GAMES } from "./index";
 import { quiet, sfx } from "./sound";
 
 const GONE: Record<string, [string, string]> = { gone: ["This table is closed", "Start a new game."], removed: ["You were asked to leave", ""], lost: ["The connection was lost", "Check your internet and open the game again."], private: ["This game is private", "Nobody can watch it."], left: ["", ""] };
 /** A clock that only ticks while it matters. */
 function Left({ to }: { to: number }) { const [, t] = useState(0); useEffect(() => { const i = setInterval(() => t((x) => x + 1), 500); return () => clearInterval(i); }, [to]); const s = Math.max(0, Math.ceil((to - Date.now()) / 1000)); return <span className={`tleft ${s <= 10 ? "hot" : ""}`}>{s > 7200 ? `${Math.round(s / 3600)} h` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>; }
-const colour = (v: TView, i: number) => (v.game === "ludo" && v.s ? LUDO[v.s.c[i]] : ["#f4ead2", "#2a2840"][v.game === "chess" ? i : v.game === "go" ? 1 - i : 2] ?? ({ checkers: ["#f3e3c3", "#c8452f"], four: ["#ffd23f", "#ff6b57"], backgammon: ["#f3e3c3", "#c8452f"] } as Record<string, string[]>)[v.game]?.[i]);
+const colour = (v: TView, i: number) => (v.game === "ludo" && v.s ? LUDO[v.s.c[i]] : v.game === "bazaar" ? WHO[i] : ["#f4ead2", "#2a2840"][v.game === "chess" ? i : v.game === "go" ? 1 - i : 2] ?? ({ checkers: ["#f3e3c3", "#c8452f"], four: ["#ffd23f", "#ff6b57"], backgammon: ["#f3e3c3", "#c8452f"] } as Record<string, string[]>)[v.game]?.[i]);
 
 function Seat({ c, i, v, small }: { c: Chair; i: number; v: TView; small?: boolean }) {
-  const on = v.phase === "play" && v.turn.includes(i), says = v.says.find((x) => x.id === c.id), col = colour(v, i), lost = v.s?.out?.[i];
-  return <div className={`pl1 ${on ? "on" : ""} ${small ? "sm" : ""} ${lost ? "lost" : ""}`}><span className="pav"><Avatar id={c.uid ?? c.id} name={c.name} src={c.avatar} size={small ? 34 : 40} />{col && <i className="pcol" style={{ background: col }} />}{says && <em className="sayf" key={says.k}>{says.e}</em>}</span><span className="pn"><b>{c.id === v.me ? "You" : c.name}</b><small>{c.stand ? "The computer plays" : c.bot ? (small ? LEVELS[c.bot] : `Computer, ${LEVELS[c.bot].toLowerCase()}`) : !c.on ? "Away" : c.draw ? "Offers a draw" : on ? (c.id === v.me ? "Your turn" : "Thinking…") : c.member ? "" : "Guest"}</small></span>{on && v.until && <Left to={v.until} />}</div>;
+  const on = v.phase === "play" && v.turn.includes(i) && !GAMES[v.game].pause?.(v.s), extra = v.s && EXTRA[v.game]?.(v.s, i), tag = v.s && TAG[v.game]?.(v.s, i), says = v.says.find((x) => x.id === c.id), col = colour(v, i), lost = v.s?.out?.[i];
+  return <div className={`pl1 ${on ? "on" : ""} ${small ? "sm" : ""} ${lost ? "lost" : ""}`}><span className="pav"><Avatar id={c.uid ?? c.id} name={c.name} src={c.avatar} size={small ? 34 : 40} />{col && <i className="pcol" style={{ background: col }} />}{says && <em className="sayf" key={says.k}>{says.e}</em>}</span><span className="pn"><b>{c.id === v.me ? "You" : c.name}</b><small>{extra ? <strong>{extra}</strong> : null}{extra && c.on && (!on || small) ? null : c.stand ? "The computer plays" : c.bot ? (small ? LEVELS[c.bot] : `Computer, ${LEVELS[c.bot].toLowerCase()}`) : !c.on ? "Away" : c.draw ? "Offers a draw" : on ? (c.id === v.me ? "Your turn" : "Thinking…") : c.member ? "" : "Guest"}</small>{tag && <i className="ptag">{tag}</i>}</span>{on && v.until && <Left to={v.until} />}</div>;
 }
 
 /** The voices of a game: a quiet line next to the board. */
@@ -73,7 +73,7 @@ function Chat({ v, drive }: { v: TView; drive: Drive }) {
 function Result({ v, drive, names, look, back }: { v: TView; drive: Drive; names: string[]; look: () => void; back: () => void }) {
   const o = v.over!, me = v.seat, won = me !== null && o.win.includes(me), draw = !o.win.length || o.win.length === v.chairs.length, mine = me !== null ? v.chairs[me] : null, others = v.chairs.filter((c, i) => i !== me && c && !c.bot && c.again);
   return <div className="veil mid res"><div className="askbox won" role="dialog" aria-label="Result">{won && <div className="party" aria-hidden="true">{Array.from({ length: 22 }, (_, i) => <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 7) * 0.09}s`, background: ["#ffd23f", "#ff6b57", "#5fd39b", "#7db4ff", "#e7a7ff"][i % 5] }} />)}</div>}
-    <h2>{draw ? "It's a draw" : won ? (o.win.length > 1 ? "You win together" : "You win") : `${o.win.map((i) => names[i]).join(" and ")} ${o.win.length > 1 ? "win" : "wins"}`}</h2><p>{o.why === "resign" ? (won ? "The other side gave up." : me !== null && v.chairs.length === 2 ? "You gave up." : "The others gave up.") : o.why === "left" && v.chairs.length === 2 ? "The other side left." : whyText(o.why)}</p>
+    <h2>{o.why === "out" ? "You are out" : draw ? "It's a draw" : won ? (o.win.length > 1 ? "You win together" : "You win") : `${o.win.map((i) => names[i]).join(" and ")} ${o.win.length > 1 ? "win" : "wins"}`}</h2><p>{o.why === "resign" ? (won ? "The other side gave up." : me !== null && v.chairs.length === 2 ? "You gave up." : "The others gave up.") : o.why === "left" && v.chairs.length === 2 ? "The other side left." : whyText(o.why)}</p>
     {!!o.prize?.pts && <p className="prize"><b>+{o.prize.pts} points</b>{o.prize.elo ? <span>Rating {o.prize.elo > 0 ? "+" : ""}{o.prize.elo}</span> : null}</p>}{o.prize?.badges.map((b) => BADGES[b] && <p key={b} className="newb"><Icon n={BADGES[b][2]} w="fill" s={24} /><span><b>{BADGES[b][0]}</b><small>{BADGES[b][1]}</small></span></p>)}
     {(me !== null) && <button className="btn sun" disabled={mine?.again} onClick={() => void drive.send("again")}>{mine?.again ? "Waiting for the others…" : others.length ? `${others[0]!.name} wants to play again` : "Play again"}</button>}
     {!v.solo && v.host === v.me && <button className="btn ghost" onClick={() => void drive.send("set", {})}>Back to the table</button>}<button className="btn ghost" onClick={look}>Look at the board</button><button className="btn ghost" onClick={back}>Back to games</button></div></div>;

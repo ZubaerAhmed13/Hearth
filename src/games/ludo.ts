@@ -9,7 +9,7 @@ export const track = (corner: number, p: number) => (p < 0 || p > 50 ? -1 : (p +
 const can = (s: Ludo, seat: number, d: number) => s.p[seat].flatMap((p, i) => (p === -1 ? (d === 6 ? [i] : []) : p + d <= GOAL && p !== GOAL ? [i] : []));
 const next = (s: Ludo): Ludo => { let t = s.t; do t = (t + 1) % s.n; while (s.out[t]); return { ...s, t, d: 0, six: 0 }; };
 export const ludo: Rules<Ludo, LudoMove> = {
-  id: "ludo", min: 2, max: 4, opts: [{ key: "men", name: "Pieces each", values: [[4, "4"], [2, "2, short game"]] }],
+  id: "ludo", luck: true, min: 2, max: 4, opts: [{ key: "men", name: "Pieces each", values: [[4, "4"], [2, "2, short game"]] }],
   start: (n, o, rnd) => ({ n, c: n === 2 ? [0, 2] : Array.from({ length: n }, (_, i) => i), p: Array.from({ length: n }, () => Array(o.men === 2 ? 2 : 4).fill(-1)), t: Math.floor(rnd() * n), d: 0, six: 0, out: Array(n).fill(false), k: 0 }),
   turn: (s) => [s.t], list: (s, seat) => (seat !== s.t ? [] : s.d ? can(s, seat, s.d) : ["r"]),
   play(s, seat, m, rnd: Rnd) {

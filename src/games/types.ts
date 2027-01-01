@@ -15,6 +15,8 @@ export type Rules<S = any, M = any> = {
   over(s: S): Over | null;
   view?(s: S, seat: number | null): S;
   bot(s: S, seat: number, level: Level, rnd: Rnd): M;
+  /** A moment to look at a result. After so many milliseconds the table goes on by itself. */ pause?(s: S): number;
+  /** Nobody can know what a move brings. */ luck?: boolean;
   /** Somebody gives up in a game of more than two. */
   quit?(s: S, seat: number): S;
 };

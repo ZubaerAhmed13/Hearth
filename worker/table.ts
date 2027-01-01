@@ -8,7 +8,7 @@ const MAX_IN = 40, DAY = 86_400_000, MIN = 60_000;
 export type Setup = { game: string; opts: Record<string, number>; seats: number; /** seconds for one move, 0 is no limit */ clock: number; open: boolean; watch: boolean; at: number | null };
 type Meta = Setup & { id: string; host: string; hostUid: string | null; hostName: string; created: number; expires: number; voice?: string; round: number };
 type Chair = { pid: string; name: string; uid?: string; avatar?: string | null; bot?: Level; /** the computer plays for somebody who left */ stand?: boolean; missed: number; again?: boolean; draw?: boolean; gone?: number | null };
-type Play = { phase: "lobby" | "play" | "over"; chairs: (Chair | null)[]; s: any; n: number; from: number; n0?: number; until: number | null; over: (Over & { prize?: Record<number, { pts: number; elo: number; badges: string[] }> }) | null };
+type Play = { phase: "lobby" | "play" | "over"; chairs: (Chair | null)[]; s: any; n: number; from: number; n0?: number; until: number | null; /** a result is shown until then */ rest?: number | null; over: (Over & { prize?: Record<number, { pts: number; elo: number; badges: string[] }> }) | null };
 type Line = { id: string; name: string; text: string; at: number; /** said by somebody who only watches */ w?: boolean };
 type Here = { pid: string; name: string; uid?: string; avatar?: string | null };
 
@@ -87,7 +87,7 @@ export class Table extends DurableObject<Env> {
     if (turned) l = [...l.slice(1), l[0]]; // everybody gets to start
     const now = Date.now(); this.kv.put("m", { ...m, at: null, round: m.round + 1, seats: l.length, expires: now + 14 * DAY }); this.p = { phase: "play", chairs: l, s: g.start(l.length, m.opts, rnd), n: this.p.n + 1, n0: this.p.n + 1, from: now, until: null, over: null }; this.ticking(); this.tell(); await this.list(); await this.plan();
   }
-  private ticking() { const m = this.meta()!; this.p = { ...this.p, until: m.clock && this.p.phase === "play" ? Date.now() + m.clock * 1000 : null }; }
+  private ticking() { const m = this.meta()!, on = this.p.phase === "play", wait = (on && this.game().pause?.(this.p.s)) || 0; this.p = { ...this.p, rest: wait ? Date.now() + wait : null, until: m.clock && on && !wait ? Date.now() + m.clock * 1000 : null }; }
   private async moved(s: any) { const g = this.game(), was = g.turn(this.p.s).join(), o = g.over(s); this.p = { ...this.p, s, n: this.p.n + 1, chairs: this.p.chairs.map((c) => (c?.draw ? { ...c, draw: false } : c)) }; if (o) return this.finish(o); this.ticking(); this.tell(); if (g.turn(s).join() !== was) await this.list(); await this.plan(); }
   private async finish(o: Over) {
     const m = this.meta()!, p = this.p, now = Date.now(), people = p.chairs.map((c, i) => ({ uid: c!.uid, name: c!.name, ...(c!.bot && !c!.stand ? { bot: c!.bot } : {}), res: (o.win.includes(i) ? (o.win.length > 1 && o.win.length === p.chairs.length ? "draw" : "win") : o.win.length ? "loss" : "draw") as "win" | "draw" | "loss" }));
@@ -105,7 +105,7 @@ export class Table extends DurableObject<Env> {
         need(p.phase === "lobby" && Number.isInteger(b.i) && b.i >= 0 && b.i < p.chairs.length && !p.chairs[b.i]); if (i >= 0) { const c = p.chairs[i]; this.chair(i, null); this.chair(b.i, c); } else this.chair(b.i, { pid: h.pid, name: h.name, uid: h.uid, avatar: h.avatar, missed: 0, gone: null }); this.tell(); return this.list();
       }
       case "stand": need(p.phase !== "play" && i >= 0); this.chair(i, null); if (p.phase === "over") { this.p = { ...this.p, phase: "lobby", s: null, over: null }; } this.tell(); return this.list();
-      case "bot": need(host && p.phase === "lobby" && g.max > 2 && Number.isInteger(b.i) && b.i >= 0 && b.i < p.chairs.length && (!p.chairs[b.i] || !!p.chairs[b.i]!.bot)); this.chair(b.i, b.level ? { pid: rid(4), name: ["", "Pip", "Juno", "Atlas"][Math.max(1, Math.min(3, b.level | 0))], bot: Math.max(1, Math.min(3, b.level | 0)) as Level, missed: 0 } : null); return this.tell();
+      case "bot": need(host && p.phase === "lobby" && g.max > 2 && Number.isInteger(b.i) && b.i >= 0 && b.i < p.chairs.length && (!p.chairs[b.i] || !!p.chairs[b.i]!.bot)); this.chair(b.i, b.level ? { pid: rid(4), name: p.chairs[b.i]?.name ?? ["Pip", "Juno", "Atlas", "Mika", "Nova"].find((x) => !p.chairs.some((c) => c?.name === x)) ?? "Pip", bot: Math.max(1, Math.min(3, b.level | 0)) as Level, missed: 0 } : null); return this.tell();
       case "set": {
         need(host && p.phase !== "play"); const s = setup(b, m), nobody = p.chairs.filter((c): c is Chair => !!c && !(c.bot && GAMES[s.game].max < 3)); need(nobody.length <= GAMES[s.game].max || nobody.some((c) => c.bot), "too_many_people");
         const keep = nobody.sort((x, y) => +!!x.bot - +!!y.bot).slice(0, GAMES[s.game].max), seats = Math.max(s.seats, keep.length); this.kv.put("m", { ...m, ...s, seats, expires: (s.at ?? Date.now()) + DAY }); this.p = { ...p, phase: "lobby", s: null, over: null, chairs: Array.from({ length: seats }, (_, k) => keep[k] ?? null) }; this.tell(); await this.list(); return this.plan();
@@ -134,12 +134,13 @@ export class Table extends DurableObject<Env> {
   // ---------------------------------------------------------------- time
   private async plan() {
     const m = this.meta(); if (!m) return; const now = Date.now(), p = this.p, at = [m.expires]; if (p.until) at.push(p.until + 400); if (m.at && !this.kv.get("told")) at.push(m.at - 10 * MIN);
-    if (p.phase === "play" && this.game().turn(p.s).some((i) => p.chairs[i]?.bot)) at.push(now + (m.game === "ludo" ? 900 : 1200)); await this.ctx.storage.setAlarm(Math.max(now + 100, Math.min(...at)));
+    if (p.phase === "play" && p.rest) at.push(p.rest); else if (p.phase === "play" && this.game().turn(p.s).some((i) => p.chairs[i]?.bot)) at.push(now + (m.game === "ludo" ? 900 : m.game === "poker" ? 1500 : 1200)); await this.ctx.storage.setAlarm(Math.max(now + 100, Math.min(...at)));
   }
   override async alarm() {
     const m = this.meta(); if (!m) return; const now = Date.now(); if (now >= m.expires) return this.close();
     if (m.at && !this.kv.get("told") && now >= m.at - 10 * MIN - 500) { this.kv.put("told", 1); await callOut(m.id, this.env); }
     const p = this.p, g = this.game(); if (p.phase !== "play") return this.plan(); const turn = g.turn(p.s), i = turn.find((x) => p.chairs[x]?.bot);
+    if (p.rest) { if (now < p.rest - 50) return this.plan(); const k = turn[0]; return this.moved(g.play(p.s, k, g.list(p.s, k)[0], rnd)); }
     if (i !== undefined) return this.moved(g.play(p.s, i, g.bot(g.view ? g.view(p.s, i) : p.s, i, p.chairs[i]!.bot!, rnd), rnd));
     if (p.until && now >= p.until) { const k = turn[0], c = p.chairs[k]!; if (p.chairs.length === 2) return this.out(k, "time"); this.chair(k, { ...c, missed: c.missed + 1, ...(c.missed >= 2 ? { bot: 2 as Level, stand: true, missed: 0 } : {}) }); return this.moved(g.play(p.s, k, g.bot(g.view ? g.view(p.s, k) : p.s, k, 2, rnd), rnd)); }
     return this.plan();

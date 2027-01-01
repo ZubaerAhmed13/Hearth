@@ -38,7 +38,7 @@ export class Remote extends Base {
   send(t: string, b: object = {}): Promise<boolean> { return new Promise((ok) => { if (this.ws?.readyState !== 1) { this.notice?.(SAID.offline); return ok(false); } const k = ++this.k, done = (e?: string) => { clearTimeout(late); this.asks.delete(k); if (e) { const w = SAID[e] ?? "That didn't work. Try again."; if (w) this.notice?.(w); this.set({ busy: false }); } ok(!e); }, late = setTimeout(() => done("offline"), 9000); this.asks.set(k, done); this.ws.send(JSON.stringify({ ...b, t, k })); }); }
   play(m: unknown) { if (this.view.busy) return; const v = this.view, g = GAMES[v.game]; this.set({ busy: true });
     // What can be known for certain is shown at once. Dice and hidden things wait for the server.
-    if (!g.hidden && !["ludo", "backgammon"].includes(v.game) && v.seat !== null) try { const s = g.play(v.s, v.seat, m, Math.random); this.set({ s, turn: [] }); } catch { /* the server will say */ }
+    if (!g.hidden && !g.luck && v.seat !== null) try { const s = g.play(v.s, v.seat, m, Math.random); this.set({ s, turn: [] }); } catch { /* the server will say */ }
     void this.send("move", { m, n: v.n }); }
   private end(why: string) { if (this.over) return; this.over = true; clearInterval(this.beat); removeEventListener("online", this.wake); document.removeEventListener("visibilitychange", this.wake); this.ws?.close(); this.set({ step: "ended", why }); }
   close() { this.end("left"); }
@@ -51,18 +51,18 @@ export class Solo extends Base {
   static saved(game: string): Saved | null { try { const x = JSON.parse(localStorage.getItem(`solo:${game}`) ?? "null"); return x && GAMES[game] && !GAMES[game].over(x.s) ? x : null; } catch { return null; } }
   constructor(game: string, opts: Record<string, number>, private level: Level, private people: number, me: { id: string; name: string; avatar: string | null }, again?: Saved | null, private report?: (won: boolean) => Promise<string[]>) {
     super(); const g = GAMES[game], n = again ? again.n : Math.max(g.min, Math.min(g.max, people)), seat = again ? again.seat : n === 2 ? Math.floor(Math.random() * 2) : 0; this.people = n; if (again) { this.level = again.level; this.old = again.old; opts = again.opts; }
-    const names = ["Pip", "Juno", "Atlas"], chair = (i: number): Chair => (i === seat ? { id: me.id, name: me.name, member: true, uid: me.id, avatar: me.avatar, bot: 0, stand: false, on: true, gone: 0, again: false, draw: false } : { id: `bot${i}`, name: n === 2 ? names[this.level - 1] : names[(i > seat ? i - 1 : i) % 3], member: false, uid: null, avatar: null, bot: this.level, stand: false, on: true, gone: 0, again: false, draw: false });
+    const names = ["Pip", "Juno", "Atlas", "Mika", "Nova"], chair = (i: number): Chair => (i === seat ? { id: me.id, name: me.name, member: true, uid: me.id, avatar: me.avatar, bot: 0, stand: false, on: true, gone: 0, again: false, draw: false } : { id: `bot${i}`, name: n === 2 ? names[this.level - 1] : names[(i > seat ? i - 1 : i) % 5], member: false, uid: null, avatar: null, bot: this.level, stand: false, on: true, gone: 0, again: false, draw: false });
     this.view = { ...START, step: "in", solo: true, me: me.id, host: me.id, game, opts, phase: "play", seat, level: this.level, chairs: Array.from({ length: n }, (_, i) => chair(i)), n: 1 }; this.put(again?.s ?? g.start(n, opts, Math.random));
   }
   private put(s: any) {
-    const g = GAMES[this.view.game], o = g.over(s), v = this.view, turn = o ? [] : g.turn(s); this.set({ s: g.view && !o ? g.view(s, v.seat) : s, turn, n: v.n + 1, phase: o ? "over" : "play", over: o, back: this.old.length > 0 && !["dominoes", "sea", "ludo", "backgammon"].includes(v.game), busy: false }); this.real = s;
+    const g = GAMES[this.view.game], v = this.view, o = g.over(s) ?? (s.out?.[v.seat!] ? { win: s.out.flatMap((x: boolean, i: number) => (x ? [] : [i])), why: "out" } : null), turn = o ? [] : g.turn(s); this.set({ s: g.view && !o ? g.view(s, v.seat) : s, turn, n: v.n + 1, phase: o ? "over" : "play", over: o, back: this.old.length > 0 && !g.hidden && !g.luck, busy: false }); this.real = s;
     try { if (o) localStorage.removeItem(`solo:${v.game}`); else localStorage.setItem(`solo:${v.game}`, JSON.stringify({ game: v.game, opts: v.opts, level: this.level, seat: v.seat, n: this.people, s, old: this.old.slice(-30) })); } catch { /* storage is full */ }
     if (o) { if (!this.done) { this.done = true; if (o.win.length) this.report?.(o.win.includes(v.seat!)).then((badges) => badges.length && this.view.over && this.set({ over: { ...this.view.over, prize: { pts: 0, elo: 0, badges } } })).catch(() => {}); } return; }
-    const i = turn.find((x) => x !== v.seat); if (i !== undefined) this.ask(s, i);
+    if (g.pause?.(s) && turn.includes(v.seat!)) return; const i = turn.find((x) => x !== v.seat); if (i !== undefined) this.ask(s, i);
   }
   private real: any;
   private ask(s: any, seat: number) {
-    const k = ++this.k, game = this.view.game, t0 = Date.now(), rest = game === "ludo" ? 750 : game === "backgammon" ? 850 : game === "sea" ? 700 : 480;
+    const k = ++this.k, game = this.view.game, t0 = Date.now(), rest = game === "ludo" ? 750 : game === "backgammon" ? 850 : game === "sea" ? 700 : ["poker", "sparks", "dragon", "bazaar"].includes(game) ? 1000 : 480;
     this.w ??= new Worker(new URL("./bot.worker.ts", import.meta.url), { type: "module" }); this.w.onmessage = (e) => { if (e.data.k !== this.k || this.view.step !== "in") return; const go = () => { if (e.data.k !== this.k || this.view.step !== "in") return; const g = GAMES[game]; let m = e.data.m; if (e.data.error) { console.warn("computer", e.data.error); m = g.list(s, seat)[0]; } this.put(g.play(this.real, seat, m, Math.random)); }; this.t = window.setTimeout(go, Math.max(0, rest - (Date.now() - t0))); };
     this.w.postMessage({ k, game, s, seat, level: this.level });
   }
