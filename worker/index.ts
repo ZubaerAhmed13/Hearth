@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 
 type Pool = "chat" | "link";
 type Member = { id: string; name: string; owner: boolean; avatar?: string | null };
-type Row = { id: string; pool: Pool; owner: string; owner_name: string; name: string; mime: string; size: number; parts: number; upload_id: string | null; token: string; state: "up" | "ok"; created: number; expires: number | null; downloads: number };
+type Row = { id: string; pool: Pool; owner: string; owner_name: string; name: string; mime: string; size: number; parts: number; upload_id: string | null; token: string; state: "up" | "ok"; created: number; expires: number | null; downloads: number; once: number };
 type Res<T> = ({ ok: true } & T) | { ok: false; error: string; status: number };
 
 const no = (error: string, status = 400) => ({ ok: false as const, error, status });
@@ -52,6 +52,7 @@ export class Vault extends DurableObject<Env> {
       create table if not exists meet_meter(month text primary key, bytes integer not null default 0);
       create table if not exists meetings(id text primary key, title text not null, owner text not null, by_name text not null, created integer not null, expires integer not null);`);
     if (!this.sql.exec("select 1 from pragma_table_info('meetings') where name='call'").toArray().length) this.sql.exec("alter table meetings add column call integer not null default 0");
+    if (!this.sql.exec("select 1 from pragma_table_info('files') where name='once'").toArray().length) this.sql.exec("alter table files add column once integer not null default 0");
   }
 
   private month() { return new Date().toISOString().slice(0, 7); }
@@ -66,7 +67,7 @@ export class Vault extends DurableObject<Env> {
   private get(fid: string) { return this.sql.exec<Row>("select * from files where id=?", fid).toArray()[0]; }
   private key(f: Row) { return `${f.pool}/${f.id}`; }
 
-  async reserve(m: Member, pool: Pool, name: string, size: number, mime: string, days: number): Promise<Res<{ id: string; token: string; part: number; parts: number; expires: number | null }>> {
+  async reserve(m: Member, pool: Pool, name: string, size: number, mime: string, days: number, keep = 0, once = false): Promise<Res<{ id: string; token: string; part: number; parts: number; expires: number | null }>> {
     if (!Number.isSafeInteger(size) || size < 1) return no("empty_file");
     if (size > MAX_FILE[pool]) return no("too_big", 413);
     if (this.used(pool) + size > this.caps[pool]) return no(pool === "chat" ? "chat_full" : "link_full", 507);
@@ -74,10 +75,10 @@ export class Vault extends DurableObject<Env> {
     if (this.meter().writes + parts + 2 > this.caps.writes) return no("month_full", 507);
     const now = Date.now();
     const f: Row = { id: id(), pool, owner: m.id, owner_name: m.name, name: name.slice(0, 200) || "file", mime: mime.slice(0, 100), size, parts, upload_id: null, token: id(), state: "up", created: now,
-      expires: pool === "link" ? now + Math.min(Math.max(Math.round(days) || 3, 1), 7) * DAY : null, downloads: 0 };
+      expires: pool === "link" ? now + Math.min(Math.max(Math.round(days) || 3, 1), 7) * DAY : once ? now + 14 * DAY : keep >= 1 ? now + Math.min(Math.ceil(keep), 91) * DAY : null, downloads: 0, once: +(once && pool === "chat") };
     // Space is taken now, before the first byte, so parallel uploads cannot slip past the cap.
-    this.sql.exec("insert into files(id,pool,owner,owner_name,name,mime,size,parts,upload_id,token,state,created,expires) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      f.id, f.pool, f.owner, f.owner_name, f.name, f.mime, f.size, f.parts, null, f.token, f.state, f.created, f.expires);
+    this.sql.exec("insert into files(id,pool,owner,owner_name,name,mime,size,parts,upload_id,token,state,created,expires,once) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      f.id, f.pool, f.owner, f.owner_name, f.name, f.mime, f.size, f.parts, null, f.token, f.state, f.created, f.expires, f.once);
     if (parts > 1) {
       if (!this.spend("writes", 1)) { this.sql.exec("delete from files where id=?", f.id); return no("month_full", 507); }
       try {
@@ -126,12 +127,12 @@ export class Vault extends DurableObject<Env> {
     return { ok: true, id: f.id, expires: f.expires };
   }
 
-  open(fid: string, count: boolean): Res<{ key: string; name: string; mime: string; size: number; pool: Pool }> {
+  open(fid: string, count: boolean): Res<{ key: string; name: string; mime: string; size: number; pool: Pool; once: boolean }> {
     const f = this.get(fid);
     if (!f || f.state !== "ok" || (f.expires && f.expires < Date.now())) return no("not_found", 404);
     if (!this.spend("reads", 1)) return no("month_full", 507);
     if (count && f.pool === "link") this.sql.exec("update files set downloads=downloads+1 where id=?", fid);
-    return { ok: true, key: this.key(f), name: f.name, mime: f.mime, size: f.size, pool: f.pool };
+    return { ok: true, key: this.key(f), name: f.name, mime: f.mime, size: f.size, pool: f.pool, once: !!f.once };
   }
   info(fid: string): Res<{ name: string; size: number; mime: string; from: string; expires: number | null }> {
     const f = this.get(fid);
@@ -141,9 +142,12 @@ export class Vault extends DurableObject<Env> {
 
   overview(m: Member) {
     const t = this.meter();
-    const list = (pool: Pool, order: string, all: boolean) => this.sql.exec<Row>(`select * from files where pool=? and state='ok' ${all ? "" : "and owner=?"} order by ${order} limit 100`, ...(all ? [pool] : [pool, m.id])).toArray()
+    const list = (pool: Pool, order: string, all: boolean) => this.sql.exec<Row & { rowid: number }>(`select rowid, * from files where pool=? and state='ok' ${all ? "" : "and owner=?"} order by ${order} limit 100`, ...(all ? [pool] : [pool, m.id])).toArray()
       .filter((f) => !f.expires || f.expires > Date.now())
-      .map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime, created: f.created, expires: f.expires, downloads: f.downloads, by: f.owner_name, mine: f.owner === m.id }));
+      .map((f) => { // Someone else's file from a chat: the manager can see how big it is and delete it, but not what it is.
+        const hide = pool === "chat" && f.owner !== m.id;
+        return { id: hide ? `~${f.rowid}` : f.id, name: hide ? { image: "Photo", video: "Video", audio: "Voice message" }[f.mime.split("/")[0]] ?? "File" : f.name, size: f.size, mime: f.mime, created: f.created, expires: f.expires, downloads: f.downloads, by: f.owner_name, mine: f.owner === m.id };
+      });
     return { chat: { used: this.used("chat"), cap: this.caps.chat }, link: { used: this.used("link"), cap: this.caps.link }, writes: { used: t.writes, cap: this.caps.writes }, reads: { used: t.reads, cap: this.caps.reads }, meet: { used: this.meetUsed(), cap: this.caps.meet },
       links: list("link", "created desc", m.owner), big: list("chat", "size desc", m.owner) };
   }
@@ -174,9 +178,10 @@ export class Vault extends DurableObject<Env> {
   meetGone(mid: string) { this.sql.exec("delete from meetings where id=?", mid); }
 
   async remove(fid: string, m: Member | null, token: string | null): Promise<Res<{}>> {
-    const f = this.get(fid);
+    const f = fid[0] === "~" && m?.owner ? this.sql.exec<Row>("select * from files where rowid=?", Number(fid.slice(1)) || 0).toArray()[0] : this.get(fid);
     if (!f) return { ok: true };
-    if (!(m && (m.owner || m.id === f.owner)) && token !== f.token) return no("not_yours", 403);
+    // A view-once file is only known to people who just opened it, and is deleted when the last one has seen it.
+    if (!(m && (m.owner || m.id === f.owner || f.once)) && token !== f.token) return no("not_yours", 403);
     await this.erase(f);
     return { ok: true };
   }
@@ -272,12 +277,16 @@ export default {
         for (const [t, x] of seen) if (x.m.id === p[2]) seen.delete(t);
         return json(await vault.removeOwner(p[2], b.keep.map(String)));
       }
+      if (p[1] === "preview" && req.method === "GET") {
+        if (!(await member(req, env))) return json({ error: "not_signed_in" }, 401);
+        return p[2] === "img" ? previewImage(url.searchParams.get("u") ?? "", env) : json(await previewPage(url.searchParams.get("u") ?? "", env));
+      }
       if (p[1] === "files") {
         if (!p[2] && req.method === "POST") {
           const m = await member(req, env);
           if (!m) return json({ error: "not_signed_in" }, 401);
           const b = (await req.json()) as any;
-          return reply(await vault.reserve(m, b.pool === "link" ? "link" : "chat", String(b.name ?? ""), Number(b.size), String(b.mime ?? ""), Number(b.days)));
+          return reply(await vault.reserve(m, b.pool === "link" ? "link" : "chat", String(b.name ?? ""), Number(b.size), String(b.mime ?? ""), Number(b.days), Number(b.keep) || 0, b.once === true));
         }
         if (p[2] && !p[3] && req.method === "DELETE") return reply(await vault.remove(p[2], await member(req, env), k || null));
         if (p[2] && p[3] === "status" && req.method === "GET") return reply(await vault.status(p[2], k));
@@ -302,6 +311,40 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+// ---- previews of links. The website that is linked to sees Cloudflare, not the person.
+function webUrl(t: string, env: Env) {
+  try { const u = new URL(t); return /^https?:$/.test(u.protocol) && !u.username && (env.TEST_CAPS !== undefined || (!u.port && /\.[a-z]{2,}$/i.test(u.hostname) && !/\.(local|internal|localhost|workers\.dev)$/i.test(u.hostname))) ? u : null; } catch { return null; }
+}
+async function visit(t: string, env: Env, accept: string) {
+  let u = webUrl(t, env);
+  for (let i = 0; u && i < 4; i++) {
+    const r: Response = await fetch(u.href, { redirect: "manual", headers: { accept, "user-agent": "Mozilla/5.0 (compatible; HearthPreview/1.0)", "accept-language": "en" }, signal: AbortSignal.timeout(6000) });
+    const to = r.status >= 300 && r.status < 400 && r.headers.get("location");
+    if (!to) return r.ok ? { r, u } : null;
+    u = webUrl(new URL(to, u).href, env);
+  }
+  return null;
+}
+async function previewPage(t: string, env: Env) {
+  const v = await visit(t, env, "text/html").catch(() => null);
+  if (!v?.r.body || !/text\/html/.test(v.r.headers.get("content-type") ?? "")) return {};
+  const got: Record<string, string> = {}; let title = "";
+  let left = 400_000; // the head of a page is at the start
+  const cut = new TransformStream<Uint8Array, Uint8Array>({ transform(c, x) { if (left <= 0) return x.terminate(); x.enqueue(c.length > left ? c.subarray(0, left) : c); left -= c.length; } });
+  const page = new HTMLRewriter()
+    .on("meta", { element(e) { const k = (e.getAttribute("property") || e.getAttribute("name") || "").toLowerCase(), c = e.getAttribute("content"); if (c && /^(og:(title|description|image|site_name)|description|twitter:image)$/.test(k)) got[k] ??= c; } })
+    .on("head > title", { text(x) { if (title.length < 300) title += x.text; } }).transform(new Response(v.r.body.pipeThrough(cut), { headers: { "content-type": "text/html" } }));
+  await page.arrayBuffer().catch(() => {});
+  const plain = (s = "", n: number) => s.replace(/&(amp|lt|gt|quot|apos|nbsp|#x?[0-9a-f]+);/gi, (_, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[e.toLowerCase()] ?? (e[0] === "#" ? String.fromCodePoint(Math.min(0x10ffff, parseInt(e[1].toLowerCase() === "x" ? e.slice(2) : e.slice(1), e[1].toLowerCase() === "x" ? 16 : 10) || 32)) : "")).replace(/\s+/g, " ").trim().slice(0, n);
+  let image = ""; try { const i = got["og:image"] || got["twitter:image"]; if (i) image = new URL(plain(i, 1000), v.u).href; } catch { /* not an address */ }
+  return { title: plain(got["og:title"] || title, 160), text: plain(got["og:description"] || got.description, 240), site: plain(got["og:site_name"] || v.u.hostname.replace(/^www\./, ""), 60), image };
+}
+async function previewImage(t: string, env: Env) {
+  const v = await visit(t, env, "image/*").catch(() => null), type = v?.r.headers.get("content-type") ?? "";
+  if (!v || !/^image\/(jpeg|png|webp|gif|avif)/.test(type) || Number(v.r.headers.get("content-length") || 0) > 4_000_000) return json({ error: "not_found" }, 404);
+  return new Response(v.r.body, { headers: { "content-type": type.split(";")[0], "cache-control": "private, max-age=600", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+}
+
 async function download(req: Request, url: URL, fid: string, vault: DurableObjectStub<Vault>, env: Env) {
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "not_found" }, 405);
   if (req.headers.get("if-none-match") === `"${fid}"`) return new Response(null, { status: 304 });
@@ -313,7 +356,7 @@ async function download(req: Request, url: URL, fid: string, vault: DurableObjec
     "content-type": inline ? r.mime : "application/octet-stream",
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(r.name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())}`,
     "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "referrer-policy": "no-referrer",
-    "cache-control": r.pool === "chat" ? "private, max-age=31536000, immutable" : "private, no-cache",
+    "cache-control": r.once ? "private, no-store" : r.pool === "chat" ? "private, max-age=31536000, immutable" : "private, no-cache",
     "accept-ranges": "bytes", etag: `"${fid}"`, "access-control-allow-origin": "*",
   });
   let from = 0, to = r.size - 1, status = 200;

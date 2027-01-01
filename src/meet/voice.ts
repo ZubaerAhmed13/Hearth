@@ -34,17 +34,3 @@ export async function clean(mic: MediaStreamTrack, lost: () => void): Promise<Cl
 }
 /** Our filter is not running, so the browser's own one takes over. */
 export const plain = (mic: MediaStreamTrack) => mic.applyConstraints({ ...AUDIO(), noiseSuppression: true }).catch(() => {});
-
-// ------------------------------------------------------------- ringing
-/** A soft two-note bell for incoming calls, and the calm "it's ringing there" tone for the caller. */
-export function tone(kind: "in" | "out"): () => void {
-  let x: AudioContext; try { x = new AudioContext(); } catch { return () => {}; }
-  const hit = (f: number, at: number, len: number, vol: number, type: OscillatorType = "sine") => { const o = x.createOscillator(), g = x.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0008, at + len); o.connect(g).connect(x.destination); o.start(at); o.stop(at + len); };
-  const go = () => {
-    x.resume().catch(() => {}); const t = x.currentTime + 0.05;
-    if (kind === "in") { for (const d of [0, 0.9]) { hit(659, t + d, 0.5, 0.28, "triangle"); hit(880, t + d + 0.18, 0.5, 0.28, "triangle"); hit(1319, t + d + 0.36, 0.7, 0.2, "triangle"); } navigator.vibrate?.([400, 200, 400]); }
-    else { hit(425, t, 1.1, 0.07); }
-  };
-  go(); const i = window.setInterval(go, kind === "in" ? 2600 : 4000);
-  return () => { clearInterval(i); navigator.vibrate?.(0); x.close().catch(() => {}); };
-}

@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks } from "../lib/store";
 import { type FileInfo, clock, fileUrl, size } from "../lib/files";
+import type { LinkInfo } from "../lib/files";
 import { Avatar, hhmm, Icon, tint, until } from "./bits";
 import { CallCard, ContactCard, EventCard, PlaceCard, PollCard } from "./Cards";
 
@@ -15,9 +16,10 @@ export function callText(m: Pick<Msg, "sender" | "file">) {
   const no = { ringing: own ? "Calling…" : "Ringing…", live: "Going on now", ended: f.dur ? clock(f.dur) : "Ended", missed: own ? "No answer" : "", declined: own ? "Declined" : "You declined" }[f.state];
   return [f.state === "missed" && !own ? `Missed ${sort.toLowerCase()}` : sort, no];
 }
+export const ttlWord = (s: number) => ({ 86400: "24 hours", 604800: "7 days", 7776000: "90 days" })[s] ?? "";
 export function sysText(m: { body: string; sender: string }) {
   const [k, ...r] = m.body.split(":"), v = r.join(":"), who = nameOf(m.sender);
-  return ({ created: `${who} created the group`, renamed: `${who} named the group “${v}”`, photo: `${who} changed the group photo`, added: `${who} added ${v === get().me ? "you" : nameOf(v)}`, removed: `${who} removed ${v === get().me ? "you" : nameOf(v)}`, left: `${who} left`, deleted: `${v}’s account was deleted` } as Record<string, string>)[k] ?? "";
+  return ({ created: `${who} created the group`, renamed: `${who} named the group “${v}”`, photo: `${who} changed the group photo`, added: `${who} added ${v === get().me ? "you" : nameOf(v)}`, removed: `${who} removed ${v === get().me ? "you" : nameOf(v)}`, left: `${who} left`, pinned: `${who} pinned a message`, announce: `${who} changed the group: only admins can write`, open: `${who} changed the group: everyone can write`, about: `${who} changed the group description`, ttl: v === "0" ? `${who} turned off disappearing messages` : `${who} turned on disappearing messages. New ones disappear after ${ttlWord(+v)}.`, deleted: `${v}’s account was deleted` } as Record<string, string>)[k] ?? "";
 }
 export const preview = (m: Msg | Pending) => ("deleted" in m && m.deleted ? "Message deleted" : m.kind === "system" ? sysText(m as Msg) : m.kind === "text" ? m.body : m.kind === "call" ? callText(m as Msg).filter(Boolean).join(", ") : [kindWord(m.kind, m.file?.name), m.body].filter(Boolean).join(": "));
 
@@ -63,34 +65,45 @@ function FileCard({ f, pend }: { f: Partial<FileInfo>; pend: boolean }) {
   return pend || dead ? <div className="fcard">{body}</div> : <a className="fcard" href={fileUrl(f as FileInfo, true)} download={f.name}>{body}</a>;
 }
 
-type Props = { m: Msg | Pending; chat: Chat; first: boolean; last: boolean; flash: boolean; onMenu: (m: Msg, x: number, y: number) => void; onReply: (m: Msg) => void; onJump: (id: number) => void; onView: (m: Msg) => void; tick: number };
-export const Bubble = memo(function Bubble({ m, chat, first, last, flash, onMenu, onReply, onJump, onView, tick }: Props) {
+/** Something that can be opened one time. The address is not even known here until you open it. */
+function OnceCard({ m, chat, onOnce }: { m: Msg | Pending; chat: Chat; onOnce?: (m: Msg) => void }) {
+  const pend = "state" in m, me = get().me, own = pend || m.sender === me, o = (pend ? [] : m.opened ?? []), n = chat.members.length - 1, seen = o.includes(me), word = kindWord(m.kind);
+  const t = own ? (pend ? "View once" : n > 1 ? (o.length ? `Opened by ${o.length} of ${n}` : "Not opened yet") : o.length ? "Opened" : "Not opened yet") : seen ? "Opened" : m.kind === "audio" ? "Tap to listen once" : "Tap to open once";
+  return <button className={`once ${seen || (own && o.length >= n) ? "used" : ""}`} disabled={own || seen} onClick={() => onOnce?.(m as Msg)}><i><Icon n="one" s={26} /></i><span><b>{word}</b><small>{t}</small></span></button>;
+}
+const LinkCard = ({ l }: { l: LinkInfo }) => <a className={`lk ${l.th ? "" : "bare"}`} href={l.u} target="_blank" rel="noopener noreferrer">{l.th && <img src={l.th} alt="" />}<span><b>{l.t}</b>{l.d && <span>{l.d}</span>}<small>{l.s}</small></span></a>;
+
+type Props = { m: Msg | Pending; chat: Chat; first: boolean; last: boolean; flash: boolean; onMenu: (m: Msg, x: number, y: number) => void; onReply: (m: Msg) => void; onJump: (id: number) => void; onView: (m: Msg) => void; onOnce: (m: Msg) => void; onPick: (m: Msg, at: { x: number; y: number }) => void; tick: number; star: boolean; pinned: boolean; picking: boolean; picked: boolean };
+export const Bubble = memo(function Bubble({ m, chat, first, last, flash, onMenu, onReply, onJump, onView, onOnce, onPick, tick, star, pinned, picking, picked }: Props) {
   const pend = "state" in m ? m : null, msg = pend ? null : (m as Msg), me = get().me, own = pend ? true : msg!.sender === me;
-  const el = useRef<HTMLDivElement>(null), hold = useRef(0), drag = useRef<{ x: number; y: number; dx: number; on: boolean } | null>(null);
+  const el = useRef<HTMLDivElement>(null), hold = useRef(0), held = useRef(0), drag = useRef<{ x: number; y: number; dx: number; on: boolean } | null>(null);
   useEffect(() => () => clearTimeout(hold.current), []);
   const slide = (n: number) => { if (el.current) { el.current.style.transform = n ? `translateX(${n}px)` : ""; el.current.classList.toggle("ready", n > 55); } };
   const dead = msg?.deleted, big = !dead && m.kind === "text" && !m.reply && /^(\p{Extended_Pictographic}|\p{Emoji_Component}){1,8}$/u.test(m.body) && /\p{Extended_Pictographic}/u.test(m.body) && [...new Intl.Segmenter().segment(m.body)].length <= 3;
   const groups = new Map<string, string[]>(); msg?.reactions.forEach((r) => groups.set(r.e, [...(groups.get(r.e) ?? []), r.u]));
   return (
-    <div className={`line ${own ? "own" : ""} ${first ? "first" : ""} ${last ? "last" : ""} ${flash ? "flash" : ""} ${chat.kind === "group" && !own ? "grp" : ""} ${groups.size ? "hasr" : ""}`} id={msg ? `m${msg.id}` : undefined}>
+    <div className={`line ${own ? "own" : ""} ${first ? "first" : ""} ${last ? "last" : ""} ${flash ? "flash" : ""} ${chat.kind === "group" && !own ? "grp" : ""} ${groups.size ? "hasr" : ""} ${picked ? "picked" : ""}`} id={msg ? `m${msg.id}` : undefined} {...(picking && msg ? { onClickCapture: (e: React.MouseEvent) => { e.stopPropagation(); e.preventDefault(); onPick(msg, { x: e.clientX, y: e.clientY }); }, role: "checkbox", "aria-checked": picked } : {})}>
+      {picking && msg && <span className="pk" aria-hidden="true">{picked && <Icon n="check" s={15} w="bold" />}</span>}
       {chat.kind === "group" && !own && last && <span className="lav"><Avatar id={msg!.sender} name={nameOf(msg!.sender)} src={get().members[msg!.sender]?.avatar} size={30} /></span>}
       <div ref={el} className={`bub ${big ? "big" : ""} ${dead ? "dead" : ""} k-${m.kind}`}
-        onContextMenu={(e) => { if (!msg || (e.target as Element).closest("a")) return; e.preventDefault(); onMenu(msg, e.clientX, e.clientY); }}
-        onTouchStart={(e) => { if (!msg) return; const t = e.touches[0]; drag.current = { x: t.clientX, y: t.clientY, dx: 0, on: false }; hold.current = window.setTimeout(() => { drag.current = null; slide(0); navigator.vibrate?.(12); onMenu(msg, t.clientX, t.clientY); }, 430); }}
+        onContextMenu={(e) => { if (!msg) return; if ((e.nativeEvent as PointerEvent).pointerType === "touch") { e.preventDefault(); return; } if (picking || (e.target as Element).closest("a")) return; e.preventDefault(); onMenu(msg, e.clientX, e.clientY); }}
+        onTouchStart={(e) => { held.current = 0; if (!msg || picking) return; const t = e.touches[0]; drag.current = { x: t.clientX, y: t.clientY, dx: 0, on: false }; hold.current = window.setTimeout(() => { drag.current = null; slide(0); held.current = 1; navigator.vibrate?.(12); onPick(msg, { x: t.clientX, y: t.clientY }); }, 430); }}
         onTouchMove={(e) => { const d = drag.current; if (!d) return; const t = e.touches[0], dx = t.clientX - d.x, dy = t.clientY - d.y; if (Math.abs(dx) > 8 || Math.abs(dy) > 8) clearTimeout(hold.current); if (!d.on && Math.abs(dy) > 12) { drag.current = null; return; } if (dx > 14 && !dead) { d.on = true; d.dx = Math.min(80, dx - 14); slide(d.dx); } }}
-        onTouchEnd={(e) => { clearTimeout(hold.current); const d = drag.current; drag.current = null; slide(0); if (d?.on) { e.preventDefault(); if (d.dx > 55 && msg) onReply(msg); } }} onTouchCancel={() => { clearTimeout(hold.current); drag.current = null; slide(0); }}>
+        onTouchEnd={(e) => { clearTimeout(hold.current); if (held.current) { held.current = 0; e.preventDefault(); return; } const d = drag.current; drag.current = null; slide(0); if (d?.on) { e.preventDefault(); if (d.dx > 55 && msg) onReply(msg); } }} onTouchCancel={() => { clearTimeout(hold.current); drag.current = null; slide(0); }}>
         {chat.kind === "group" && !own && first && <div className="who" style={tint(msg!.sender)}>{nameOf(msg!.sender)}</div>}
         {!dead && m.fwd && <div className="fwd"><Icon n="fwd" s={14} />Forwarded</div>}
         {!dead && m.reply && <button className="quote" style={tint(m.reply.sender)} onClick={() => onJump(m.reply!.id)}><b>{nameOf(m.reply.sender)}</b><span>{!m.reply.deleted && kindIcon[m.reply.kind] && <Icon n={kindIcon[m.reply.kind]} s={15} />}{m.reply.deleted ? "Message deleted" : quoteText(m.reply)}</span></button>}
         {dead ? <span className="txt">{own ? "You deleted this message" : "This message was deleted"}</span> : <>
-          {(m.kind === "image" || m.kind === "video") && <Media m={m} onView={onView} />}
-          {m.kind === "audio" && <Voice who={pend ? me : msg!.sender} f={m.file!} src={pend ? pend.preview! : fileUrl(m.file as FileInfo)} />}
+          {m.file?.once && <OnceCard m={m} chat={chat} onOnce={onOnce} />}
+          {!m.file?.once && (m.kind === "image" || m.kind === "video") && <Media m={m} onView={onView} />}
+          {!m.file?.once && m.kind === "audio" && <Voice who={pend ? me : msg!.sender} f={m.file!} src={pend ? pend.preview! : fileUrl(m.file as FileInfo)} />}
           {m.kind === "file" && <FileCard f={m.file!} pend={!!pend} />}
           {m.kind === "call" && <CallCard m={m as Msg} group={chat.kind === "group"} />}{m.kind === "location" && <PlaceCard m={m} />}{m.kind === "contact" && <ContactCard m={m} />}{m.kind === "poll" && <PollCard m={m} />}{m.kind === "event" && <EventCard m={m} />}
+          {m.kind === "text" && m.file?.link && m.body.includes(m.file.link.u) && <LinkCard l={m.file.link} />}
           {m.body && !["contact", "poll", "event"].includes(m.kind) && <span className="txt"><Rich t={m.body} /></span>}</>}
         {pend?.state === "sending" && pend.progress !== undefined && <div className="prog"><progress value={pend.progress} max={1} aria-label="Upload progress" /><span>{Math.round(pend.progress * 100)}%</span><button onClick={() => discard(pend.cid)}>Cancel</button></div>}
         {pend?.state === "failed" && <div className="fail" role="alert">{pend.error}<span><button onClick={() => retry(pend.cid)}>Try again</button><button onClick={() => discard(pend.cid)}>Delete</button></span></div>}
-        <span className="meta">{msg?.edited && !dead ? "edited " : ""}{hhmm(m.at)}{own && !dead && <Ticks s={pend ? -1 : (tick as 0 | 1 | 2)} />}</span>
+        <span className="meta">{msg?.exp && !m.file?.once ? <Icon n="timer" s={13} /> : null}{pinned && <Icon n="pin" s={13} w="fill" />}{star && <Icon n="star" s={13} w="fill" />}{msg?.edited && !dead ? "edited " : ""}{hhmm(m.at)}{own && !dead && <Ticks s={pend ? -1 : (tick as 0 | 1 | 2)} />}</span>
         {msg && !dead && <button className="more" aria-label="Message options" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(msg, r.left, r.bottom); }}><Icon n="down" s={18} /></button>}
       </div>
       {groups.size > 0 && <button className="reacts" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(msg!, r.left, r.bottom); }} title={[...groups].map(([e, u]) => `${e} ${u.map(nameOf).join(", ")}`).join("\n")} aria-label="Reactions">{[...groups.keys()].join("")}{msg!.reactions.length > 1 && <small>{msg!.reactions.length}</small>}</button>}

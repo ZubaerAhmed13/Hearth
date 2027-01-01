@@ -94,9 +94,11 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         const label: Record<string, string> = { image: "Photo", video: "Video", audio: "Voice message", file: p.fname || "File", location: "Location", contact: "Contact", poll: "Poll", event: "Event" };
         const text = call ? (p.state === "ringing" ? `Incoming ${sort}` : `Missed ${sort}`) : p.kind === "text" ? p.body : [label[p.kind], p.body].filter(Boolean).join(": ");
         const body = JSON.stringify({ chat: p.chat, title: p.title, body: p.from ? `${p.from}: ${text}` : text, ...(call ? { call: p.state } : {}) });
+        // Whoever locked this chat gets a notification that doesn't say who or what.
+        const quiet = JSON.stringify({ chat: p.chat, title: "Hearth", body: call ? text : "New message", ...(call ? { call: p.state } : {}) });
         const gone: string[] = []; let sent = 0;
         await Promise.all(p.subs.map(async (s: any) => {
-          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, call && p.state === "ringing" ? 40 : 86400).catch(() => 0);
+          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, s.quiet ? quiet : body, keys, call && p.state === "ringing" ? 40 : 86400).catch(() => 0);
           if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++;
         }));
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });

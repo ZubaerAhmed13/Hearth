@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { deleteAccount, enablePush, get, guard, signOut, toast, useStore } from "../lib/store";
+import { deleteAccount, enablePush, get, guard, jumpTo, signOut, toast, useStore } from "../lib/store";
 import { filesApi, rpc, words, type ApiError } from "../lib/api";
 import { LINK_MAX, type Upload, fileUrl, size, upload } from "../lib/files";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, tint, until, when } from "./bits";
 import { Profile } from "./Info";
+import { Appearance, Privacy, Sounds, Stars } from "./Personal";
 
 type Stored = { id: string; name: string; size: number; mime: string; created: number; expires: number | null; downloads: number; by: string; mine: boolean };
 type Usage = Record<"chat" | "link" | "writes" | "reads" | "meet", { used: number; cap: number }> & { links: Stored[]; big: Stored[] };
@@ -70,8 +71,6 @@ export function SharePage({ id }: { id: string }) {
   return <main className="door"><div className="door-in"><img src="/icon.svg" alt="" width={56} height={56} className="mark" />{bad ? <><h1>This file isn't here</h1><p className="sub">{bad}</p></> : f ? <><p className="sub">{f.from} shared a file with you</p><h1 className="fname">{f.name}</h1><p className="sub">{size(f.size)}, {until(f.expires)}</p><a className="btn dark big" href={fileUrl({ id }, true)} download={f.name}><Icon n="get" />Download</a><p className="hint">Only open files from people you know.</p></> : <p className="sub">Looking for the file…</p>}</div></main>;
 }
 
-export const theme = { get: () => { try { return localStorage.getItem("theme") || "auto"; } catch { return "auto"; } }, set: (t: string) => { try { localStorage.setItem("theme", t); } catch { /* private mode */ } theme.apply(); }, apply: () => { const t = theme.get(); if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches); document.querySelector("meta[name=theme-color]")?.setAttribute("content", dark ? "#15141f" : "#ffffff"); } };
-
 const ios = /iPhone|iPad/.test(navigator.userAgent), installed = matchMedia("(display-mode: standalone)").matches;
 function Notify() {
   const [st, setSt] = useState<string>("Notification" in window ? Notification.permission : "none"), [on, setOn] = useState(false);
@@ -85,7 +84,7 @@ function Storage() {
   const { u, err, load } = useUsage(), [ask, setAsk] = useState<Stored | null>(null);
   if (err) return <p className="err">{err}</p>; if (!u) return <p className="note">Loading…</p>;
   return <><p className="sub">Hearth stops before Cloudflare's free limits are reached. Delete files here to free up space.</p><Meter label="Photos, videos and voice messages" m={u.chat} bytes /><Meter label="Files shared by link" m={u.link} bytes /><Meter label="Meetings this month" m={u.meet} bytes /><details className="moreinfo"><summary>Monthly transfer limits</summary><Meter label="Uploads" m={u.writes} /><Meter label="Downloads" m={u.reads} /></details>
-    <h3 className="cap">Largest files in chats</h3>{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{/^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <FileIcon f={f} />}<span className="ft"><b>{f.name}</b><small>{size(f.size)}, {f.by}, {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
+    <h3 className="cap">Largest files in chats</h3>{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{f.mine && /^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <FileIcon f={f} />}<span className="ft"><b>{f.name}</b><small>{size(f.size)}, {f.by}, {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
     {ask && <Confirm title="Delete this file?" text="It disappears from every chat it was sent to, for everyone." yes="Delete" onYes={() => guard(filesApi(`files/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}</>;
 }
 
@@ -113,16 +112,16 @@ function DeleteAccount({ id, name, onClose }: { id: string; name: string; onClos
 }
 
 export function YouPage() {
-  const me = useStore((s) => s.members[s.me]), [tab, setTab] = useState(""), [t, setT] = useState(theme.get()), [out, setOut] = useState(false);
+  const me = useStore((s) => s.members[s.me]), plus = useStore((s) => s.plus), [tab, setTab] = useState(""), [out, setOut] = useState(false);
   const Go = ({ k, n, c, title, sub }: { k: string; n: string; c: string; title: string; sub: string }) => <button className="rowi" onClick={() => setTab(k)}><i className={`ai ${c}`}><Icon n={n} w="fill" /></i><span className="ft"><b>{title}</b><small>{sub}</small></span><Icon n="right" s={18} /></button>;
-  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], storage: ["Storage", <Storage />], people: ["People and invites", <Members />] };
+  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], storage: ["Storage", <Storage />], people: ["People and invites", <Members />], look: ["Theme and wallpaper", <Appearance />], sound: ["Ringtones and sounds", <Sounds />], privacy: ["Privacy", <Privacy />], stars: ["Starred messages", <Stars onPick={(m) => { setTab(""); jumpTo(m); }} />] };
   return <main className="page" aria-label="You"><div className="page-in">
     <button className="hero" style={tint(me.id)} onClick={() => setTab("profile")}><Avatar id={me.id} name={me.name} src={me.avatar} size={84} /><span className="ht"><h1>{me.name}</h1><p className="un">@{me.username}</p>{me.about && <p>{me.about}</p>}</span><span className="he"><Icon n="edit" w="fill" s={20} /><span className="vh">Edit profile</span></span></button>
     <section className="group">{me.owner && <Go k="people" n="invite" c="a1" title="People and invites" sub="Invite, reset passwords, remove people" />}<Go k="storage" n="box" c="a3" title="Storage" sub="Free space and large files" /><Notify /></section>
-    <section className="group"><h2>Appearance</h2><fieldset className="seg themes"><legend className="vh">Appearance</legend>{[["auto", "Auto", "half"], ["light", "Light", "sun"], ["dark", "Dark", "moon"]].map(([k, l, n]) => <label key={k}><input type="radio" name="theme" checked={t === k} onChange={() => { theme.set(k); setT(k); }} /><span><Icon n={n} />{l}</span></label>)}</fieldset></section>
+    <section className="group"><Go k="look" n="palette" c="a2" title="Theme and wallpaper" sub={plus ? "Colours, backgrounds, bubbles, text size" : "Light or dark"} />{plus && <><Go k="sound" n="music" c="a1" title="Ringtones and sounds" sub="For calls and new messages" /><Go k="privacy" n="shield" c="a6" title="Privacy" sub="Last seen, read receipts, locked chats" /><Go k="stars" n="star" c="a5" title="Starred messages" sub="Messages you kept" /></>}</section>
     <section className="group"><div className="rowi top"><i className="ai a2"><Icon n="qr" w="fill" /></i><span className="ft"><b>Use Hearth on a computer or TV</b><small>Open Hearth there, choose “Sign in with your phone”, and scan the code with this phone's camera.</small></span></div><button className="rowi red" onClick={() => setOut(true)}><i className="ai a5"><Icon n="out" /></i><span className="ft"><b>Sign out</b></span></button></section>
   </div>
-    {pages[tab] && <Sheet key={tab} title={pages[tab][0]} wide={tab === "people"} onClose={() => setTab("")}>{pages[tab][1]}</Sheet>}
+    {pages[tab] && <Sheet key={tab} title={pages[tab][0]} wide={tab === "people" || tab === "look"} onClose={() => setTab("")}>{pages[tab][1]}</Sheet>}
     {out && <Confirm title="Sign out?" text="Messages that are still waiting to be sent on this device will be lost." yes="Sign out" onYes={signOut} onClose={() => setOut(false)} />}
   </main>;
 }

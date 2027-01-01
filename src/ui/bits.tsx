@@ -1,10 +1,11 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { AddressBook, ArrowBendUpLeft, ArrowBendUpRight, Bell, BellSlash, CalendarBlank, Camera, CameraRotate, CaretDown, CaretLeft, CaretRight, ChatCircleText, ChatsCircle, Check, CircleHalf, Copy, DotsThree, DotsThreeVertical, DownloadSimple, FileText, FolderSimple, GearSix, ChartBar, HandPalm, HardDrives, type Icon as PI, type IconWeight, ImageSquare, Info, Key, LinkSimple, MagnifyingGlass, MapPin, Microphone, MicrophoneSlash, Minus, MonitorArrowUp, MoonStars, NotePencil, PaperPlaneRight, PaintRoller, Paperclip, Pause, PencilSimple, Phone, PhoneDisconnect, PhoneSlash, SpeakerHigh, Waveform, ArrowsInSimple, Play, Plus, PushPin, QrCode, ShareNetwork, SignOut, Smiley, SunDim, Trash, UserCircle, UserPlus, UsersThree, VideoCamera, VideoCameraSlash, X } from "@phosphor-icons/react";
+import { type CSSProperties, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AddressBook, Archive, BookmarkSimple, Broom, CheckCircle, CheckSquare, EyeSlash, Heart, ListPlus, Lock, LockOpen, MusicNotes, NumberCircleOne, Palette, PushPinSlash, ShieldCheck, Star, Timer as TimerI, TrayArrowUp, EnvelopeSimple, ArrowBendUpLeft, ArrowBendUpRight, Bell, BellSlash, CalendarBlank, Camera, CameraRotate, CaretDown, CaretLeft, CaretRight, ChatCircleText, ChatsCircle, Check, CircleHalf, Copy, DotsThree, DotsThreeVertical, DownloadSimple, FileText, FolderSimple, GearSix, ChartBar, HandPalm, HardDrives, type Icon as PI, type IconWeight, ImageSquare, Info, Key, LinkSimple, MagnifyingGlass, MapPin, Microphone, MicrophoneSlash, Minus, MonitorArrowUp, MoonStars, NotePencil, PaperPlaneRight, PaintRoller, Paperclip, Pause, PencilSimple, Phone, PhoneDisconnect, PhoneSlash, SpeakerHigh, Waveform, ArrowsInSimple, Play, Plus, PushPin, QrCode, ShareNetwork, SignOut, Smiley, SunDim, Trash, UserCircle, UserPlus, UsersThree, VideoCamera, VideoCameraSlash, X } from "@phosphor-icons/react";
 import { fileUrl } from "../lib/files";
 
 const I: Record<string, PI> = {
   back: CaretLeft, close: X, plus: Plus, minus: Minus, send: PaperPlaneRight, mic: Microphone, micoff: MicrophoneSlash, video: VideoCamera, videooff: VideoCameraSlash, search: MagnifyingGlass, gear: GearSix, link: LinkSimple, smile: Smiley, reply: ArrowBendUpLeft, fwd: ArrowBendUpRight, copy: Copy, edit: PencilSimple, write: NotePencil, trash: Trash, info: Info, down: CaretDown, right: CaretRight,
   file: FileText, image: ImageSquare, camera: Camera, get: DownloadSimple, play: Play, pause: Pause, people: UsersThree, person: UserCircle, invite: UserPlus, mute: BellSlash, pin: PushPin, check: Check, dots: DotsThree, more: DotsThreeVertical, bell: Bell, out: SignOut, box: HardDrives, share: ShareNetwork, screen: MonitorArrowUp, flip: CameraRotate, hang: PhoneDisconnect, bubble: ChatCircleText, chats: ChatsCircle, folder: FolderSimple, half: CircleHalf, sun: SunDim, moon: MoonStars, qr: QrCode, hand: HandPalm, clip: Paperclip, phone: Phone, phoneoff: PhoneSlash, map: MapPin, book: AddressBook, poll: ChartBar, cal: CalendarBlank, wall: PaintRoller, sound: SpeakerHigh, wave: Waveform, shrink: ArrowsInSimple, key: Key,
+  archive: Archive, unarchive: TrayArrowUp, star: Star, lock: Lock, unlock: LockOpen, list: ListPlus, heart: Heart, mark: BookmarkSimple, broom: Broom, select: CheckSquare, picked: CheckCircle, hide: EyeSlash, music: MusicNotes, one: NumberCircleOne, palette: Palette, unpin: PushPinSlash, shield: ShieldCheck, timer: TimerI, unread: EnvelopeSimple,
 };
 export const Icon = ({ n, s = 22, w = "regular" }: { n: string; s?: number; w?: IconWeight }) => { const C = I[n] ?? Info; return <C size={s} weight={["play", "pause", "send"].includes(n) ? "fill" : w} aria-hidden="true" />; };
 export const IconBtn = ({ n, label, onClick, className = "", w, ...r }: { n: string; label: string; onClick?: () => void; className?: string; disabled?: boolean; w?: IconWeight }) => (
@@ -42,6 +43,31 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
 }
 export function Confirm({ title, text, yes, onYes, onClose, calm }: { title: string; text: string; yes: string; onYes: () => void; onClose: () => void; calm?: boolean }) {
   return <Sheet title={title} onClose={onClose}><p>{text}</p><div className="row end"><button className="btn ghost" onClick={onClose}>Cancel</button><button className={`btn ${calm ? "" : "danger"}`} onClick={() => { onClose(); onYes(); }}>{yes}</button></div></Sheet>;
+}
+
+/** A small menu that opens where you touched or clicked. */
+export function Pop({ x, y, close, children, label }: { x: number; y: number; close: () => void; children: ReactNode; label: string }) {
+  const ref = useRef<HTMLDivElement>(null), [pos, setPos] = useState<CSSProperties>({ left: -999, top: 0 });
+  useLayoutEffect(() => { const e = ref.current!; setPos({ left: Math.max(8, Math.min(x, innerWidth - e.offsetWidth - 8)), top: Math.max(8, Math.min(y, innerHeight - e.offsetHeight - 8)) }); }, [x, y]);
+  useEffect(() => { ref.current?.focus(); const k = (e: KeyboardEvent) => e.key === "Escape" && close(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);
+  return <div className="veil" onClick={close} onContextMenu={(e) => { e.preventDefault(); close(); }}><div className="menu" role="menu" aria-label={label} ref={ref} tabIndex={-1} style={pos}>{children}</div></div>;
+}
+export const Item = ({ n, t, red, go, w }: { n: string; t: string; red?: boolean; go: () => void; w?: IconWeight }) => <button role="menuitem" className={red ? "red" : ""} onClick={go}><Icon n={n} s={20} w={w} />{t}</button>;
+/** The actions for what is picked: always at the bottom, always with their names. */
+export const Actions = ({ label, children }: { label: string; children: ReactNode }) => <div className="acts" role="toolbar" aria-label={label}>{children}</div>;
+export const Act = ({ n, t, red, go, w }: { n: string; t: string; red?: boolean; go: (e: { x: number; y: number }) => void; w?: IconWeight }) => <button className={red ? "red" : ""} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); go({ x: r.right, y: r.top }); }}><Icon n={n} s={23} w={w} /><span>{t}</span></button>;
+
+/** Press and hold on a phone, or right-click with a mouse. */
+export function useHold(hold: (at: { x: number; y: number }) => void, menu: (at: { x: number; y: number }) => void) {
+  const t = useRef(0), from = useRef<{ x: number; y: number } | null>(null), held = useRef(0);
+  useEffect(() => () => clearTimeout(t.current), []);
+  const stop = () => clearTimeout(t.current), fire = (x: number, y: number) => { held.current = Date.now(); navigator.vibrate?.(12); hold({ x, y }); };
+  return {
+    onTouchStart: (e: React.TouchEvent) => { const p = e.touches[0]; from.current = { x: p.clientX, y: p.clientY }; held.current = 0; stop(); t.current = window.setTimeout(() => fire(p.clientX, p.clientY), 430); },
+    onTouchMove: (e: React.TouchEvent) => { const p = e.touches[0], f = from.current; if (f && (Math.abs(p.clientX - f.x) > 8 || Math.abs(p.clientY - f.y) > 8)) stop(); },
+    onTouchEnd: (e: SyntheticEvent) => { stop(); if (held.current) { e.preventDefault(); held.current = 0; } }, onTouchCancel: stop,
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if ((e.nativeEvent as PointerEvent).pointerType === "touch" || from.current && matchMedia("(hover: none)").matches && Date.now() - held.current < 2000) { stop(); if (!held.current) fire(e.clientX, e.clientY); } else menu({ x: e.clientX, y: e.clientY }); },
+  };
 }
 
 const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();

@@ -35,6 +35,8 @@ const WORDS: Record<string, string> = {
   bad_card: "Something in there can't be sent. Check it and try again.",
   gone: "That message is no longer here.",
   not_a_member: "This account no longer has access.",
+  admins_only: "Only admins can write in this group.",
+  already_opened: "You have already opened this.",
   slow_down: "Too many messages at once. Wait a few seconds.",
 };
 export const words = (e: unknown) => WORDS[(e as ApiError)?.code] || "Something went wrong. Please try again.";
@@ -62,6 +64,7 @@ export async function gate<T = any>(a: string, body: Record<string, unknown> = {
   return d;
 }
 
+export const token = async () => (await supa.auth.getSession()).data.session?.access_token ?? "";
 export async function filesApi<T = any>(path: string, init: { method?: string; body?: unknown } = {}, signedIn = true): Promise<T> {
   const headers: Record<string, string> = {};
   if (signedIn) headers.authorization = `Bearer ${(await supa.auth.getSession()).data.session?.access_token ?? ""}`;

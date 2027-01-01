@@ -1,6 +1,7 @@
-import { ApiError, filesApi } from "./api";
+import { ApiError, filesApi, token } from "./api";
 
-export type FileInfo = { id: string; name: string; size: number; mime: string; w?: number; h?: number; dur?: number; thumb?: string; wave?: number[]; exp?: number };
+export type FileInfo = { id: string; name: string; size: number; mime: string; w?: number; h?: number; dur?: number; thumb?: string; wave?: number[]; exp?: number; once?: boolean; link?: LinkInfo };
+export type LinkInfo = { u: string; t: string; d?: string; s?: string; th?: string };
 export const CHAT_MAX = 100 * 1024 * 1024;
 export const LINK_MAX = 3 * 1024 ** 3;
 export const fileUrl = (f: { id: string }, dl = false) => `/f/${f.id}${dl ? "?dl=1" : ""}`;
@@ -32,7 +33,7 @@ function put(url: string, blob: Blob, onBytes: (n: number) => void, signal: Abor
 }
 
 /** Sends a file in pieces, three at a time. Each piece is retried, and a link upload can continue after the page is reloaded. */
-export function upload(file: Blob, name: string, pool: "chat" | "link", onProgress: (p: number) => void, days = 3): Upload {
+export function upload(file: Blob, name: string, pool: "chat" | "link", onProgress: (p: number) => void, days = 3, life: { keep?: number; once?: boolean } = {}): Upload {
   const ctl = new AbortController();
   let ticket: Ticket | null = null;
   const memo = pool === "link" && file instanceof File ? `up:${file.name}:${file.size}:${file.lastModified}` : null;
@@ -59,7 +60,7 @@ export function upload(file: Blob, name: string, pool: "chat" | "link", onProgre
         } catch (e) { if ((e as ApiError).retry) throw e; localStorage.removeItem(memo); }
       }
       if (!ticket) {
-        ticket = await patient(() => filesApi<Ticket>("files", { method: "POST", body: { pool, name, size: file.size, mime: file.type || "application/octet-stream", days } }));
+        ticket = await patient(() => filesApi<Ticket>("files", { method: "POST", body: { pool, name, size: file.size, mime: file.type || "application/octet-stream", days, ...life } }));
         if (memo) localStorage.setItem(memo, JSON.stringify(ticket));
       }
       const t = ticket!, live = new Map<number, number>();
@@ -128,6 +129,22 @@ export async function prepare(f: File, asFile = false): Promise<Prepared> {
     URL.revokeObjectURL(url);
   }
   return { kind: "file", blob: f, name: f.name, meta: {} };
+}
+
+/** A wallpaper: large enough for a phone or laptop, small enough to load at once. */
+export async function shrinkWall(f: File): Promise<Blob> {
+  const b = await createImageBitmap(f, { imageOrientation: "from-image" }), [w, h] = fit(b.width, b.height, 1800);
+  return new Promise((ok, bad) => canvasOf(b, w, h).toBlob((x) => (x ? ok(x) : bad(new ApiError("server_error"))), "image/jpeg", 0.78));
+}
+/** Looks up the title and picture of a link, for the person who sends it. */
+export async function linkInfo(u: string): Promise<LinkInfo | null> {
+  const p = await filesApi<{ title?: string; text?: string; site?: string; image?: string }>(`preview?u=${encodeURIComponent(u)}`); if (!p.title) return null;
+  let th: string | undefined;
+  if (p.image) try {
+    const r = await fetch(`/api/preview/img?u=${encodeURIComponent(p.image)}`, { headers: { authorization: `Bearer ${await token()}` } });
+    if (r.ok) { const b = await createImageBitmap(await r.blob()); if (b.width >= 60 && b.height >= 60) for (const [max, q] of [[280, 0.7], [220, 0.6], [140, 0.5]]) { const [w, h] = fit(b.width, b.height, max); const d = canvasOf(b, w, h).toDataURL("image/jpeg", q); if (d.length <= 12000) { th = d; break; } } }
+  } catch { /* without a picture */ }
+  return { u, t: p.title, ...(p.text ? { d: p.text } : {}), ...(p.site ? { s: p.site } : {}), ...(th ? { th } : {}) };
 }
 
 export async function squareAvatar(f: File): Promise<Blob> {

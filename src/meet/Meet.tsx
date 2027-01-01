@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect
 import { filesApi, rpc, supa, words, type ApiError } from "../lib/api";
 import { Rich } from "../ui/Bubble";
 import { Avatar, Confirm, Icon, IconBtn, copy, hhmm, tint } from "../ui/bits";
-import { theme } from "../ui/Settings";
+import { paint } from "../lib/look";
 import { clock } from "../lib/files";
 import { AUDIO, Call, VIDEO, type Person, type View } from "./call";
 
@@ -30,7 +30,7 @@ export function MeetPage({ id }: { id: string }) {
   return <Lobby info={info} me={me} go={(name, s, mic, cam) => setCall(new Call(id, name, token, s, mic, cam))} />;
 }
 /** The phone's own bars take the colour of the call instead of staying white. */
-export function useDark(on = true) { useEffect(() => { if (!on) return; const m = document.querySelector("meta[name=theme-color]"); m?.setAttribute("content", "#13111f"); document.body.style.background = "#13111f"; return () => { document.body.style.background = ""; theme.apply(); }; }, [on]); }
+export function useDark(on = true) { useEffect(() => { if (!on) return; const m = document.querySelector("meta[name=theme-color]"); m?.setAttribute("content", "#13111f"); document.body.style.background = "#13111f"; return () => { document.body.style.background = ""; paint(); }; }, [on]); }
 const Door = ({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) => <main className="door"><div className="door-in"><img src="/icon.svg" alt="" width={56} height={56} className="mark" />{title && <h1>{title}</h1>}{text && <p className="sub">{text}</p>}{children}</div></main>;
 
 /** Check your camera and microphone before anyone sees you. */

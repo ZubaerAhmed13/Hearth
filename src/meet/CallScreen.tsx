@@ -1,10 +1,10 @@
 // A call that starts in a chat: it rings, connects, and can be made small while you keep chatting.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type CallInfo, callDo, callMsg, closeCall, get, hang, other, photo, realName, shrinkCall, title, toast, useStore } from "../lib/store";
+import { type CallInfo, callDo, callMsg, closeCall, get, hang, other, photo, realName, shrinkCall, soundOf, title, toast, useStore } from "../lib/store";
 import { filesApi, gate, rpc, words } from "../lib/api";
 import { Avatar, Icon } from "../ui/bits";
 import { AUDIO, Call, VIDEO } from "./call";
-import { tone } from "./voice";
+import { tone } from "../lib/sound";
 import { Room, Timer, token, useDark } from "./Meet";
 
 const WAIT = 45_000;
@@ -79,7 +79,7 @@ const none = () => () => {}, nothing = () => null;
 /** Someone is calling. */
 export function Incoming({ take, refuse }: { take: () => void; refuse: () => void }) {
   const m = useStore((s) => s.ring)!, chat = useStore((s) => s.chats[m.chat]), f = m.file as unknown as CallInfo, busy = useStore((s) => !!s.call);
-  useEffect(() => tone("in"), [m.id]); useDark();
+  useEffect(() => tone("in", soundOf(m.chat).ring), [m.id]); useDark();
   const who = realName(m.sender), group = chat?.kind === "group";
   return <div className="callover in" role="alertdialog" aria-label={`${who} is calling`}><div className="meet inchat"><header className="mh" /><div className="stagearea"><div className="ringing"><div className="who2"><span className="pulse"><Avatar id={m.sender} name={who} src={get().members[m.sender]?.avatar} size={132} /></span><h1>{who}</h1><p>{f.video ? "Video call" : "Voice call"}{group ? ` in ${title(chat)}` : ""}</p></div></div></div>
     <footer className="mc answer"><button onClick={refuse}><i className="no"><Icon n="hang" s={30} w="fill" /></i>Decline</button><button onClick={take}><i className="yes"><Icon n={f.video ? "video" : "phone"} s={30} w="fill" /></i>{busy ? "End this call and answer" : "Accept"}</button></footer></div></div>;

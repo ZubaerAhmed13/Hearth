@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { ApiError, filesApi, gate, rpc, supa, words } from "./api";
-import { type FileInfo, type Prepared, type Upload, CHAT_MAX, upload } from "./files";
+import { type FileInfo, type LinkInfo, type Prepared, type Upload, CHAT_MAX, upload } from "./files";
+import { type Look, type Prefs, paint } from "./look";
+import { ding } from "./sound";
 
 export type Member = { id: string; username: string; name: string; about: string; avatar: string | null; owner: boolean; disabled: boolean };
 export type Kind = "text" | "image" | "video" | "audio" | "file" | "system" | "call" | "location" | "contact" | "poll" | "event";
@@ -13,20 +15,24 @@ export type Event_ = { start: number; place?: string; note?: string };
 type Card = Place | Contact | Poll | Event_;
 const CARDS = ["location", "contact", "poll", "event"];
 export type Reply = { id: number; sender: string; kind: Kind; body: string; deleted: boolean; fname?: string; dur?: number | null };
-export type Msg = { id: number; chat: string; sender: string; cid: string; kind: Kind; body: string; file: FileInfo | null; reply: Reply | null; fwd: boolean; at: number; edited: boolean; deleted: boolean; rev: number; reactions: { u: string; e: string }[]; votes?: { u: string; c: number[] }[] };
-export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; self?: boolean; muted: boolean; pinned: boolean; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
+export type Msg = { id: number; chat: string; sender: string; cid: string; kind: Kind; body: string; file: FileInfo | null; reply: Reply | null; fwd: boolean; at: number; edited: boolean; deleted: boolean; rev: number; reactions: { u: string; e: string }[]; votes?: { u: string; c: number[] }[]; exp?: number | null; opened?: string[] | null };
+export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; self?: boolean; muted: boolean; pinned: boolean; archived?: boolean; fav?: boolean; marked?: boolean; locked?: boolean; look?: Look; ttl?: number; about?: string; announce?: boolean; pins?: Msg[]; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
 export type Pending = { cid: string; chat: string; kind: Kind; body: string; file: Partial<FileInfo> | null; reply: Reply | null; fwd: boolean; at: number; state: "sending" | "failed"; error?: string; progress?: number; preview?: string };
 
 export type State = {
   phase: "loading" | "out" | "in"; me: string; members: Record<string, Member>; chats: Record<string, Chat>;
   msgs: Record<string, Msg[]>; end: Record<string, boolean>; pending: Pending[]; typing: Record<string, Record<string, { what: string; until: number }>>;
-  live: boolean; active: string | null; toast: string | null; vapid: string | null; loadError: string | null;
+  live: boolean; active: string | null; toast: { t: string; act?: string; go?: () => void } | null; vapid: string | null; loadError: string | null;
   /** The database knows calls, polls, events and deleting accounts. */
   ready: boolean;
+  /** It also knows lists, archive, stars, pins, disappearing messages and privacy. */
+  plus: boolean; prefs: Prefs; privacy: { seen: boolean; read: boolean }; stars: Record<number, true>;
+  /** Chats or messages that are picked, the part of the chat list that is open, and whether locked chats may be shown. */
+  sel: { kind: "chat" | "msg"; ids: string[]; at?: { x: number; y: number } } | null; goto: number | null; folder: "" | "archived" | "locked"; unlocked: boolean;
   /** Someone is calling me, and the call I am in. */
   ring: Msg | null; call: { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null } | null; small: boolean;
 };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, ring: null, call: null, small: false };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, small: false };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
@@ -34,7 +40,8 @@ const set = (p: Partial<State>) => { S = { ...S, ...p }; subs.forEach((f) => f()
 export const useStore = <T,>(sel: (s: State) => T) => useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => sel(S));
 
 let toastT = 0;
-export const toast = (t: string) => { clearTimeout(toastT); set({ toast: t }); toastT = window.setTimeout(() => set({ toast: null }), 4000); };
+export const toast = (t: string, act?: string, go?: () => void) => { clearTimeout(toastT); set({ toast: { t, act, go } }); toastT = window.setTimeout(() => set({ toast: null }), act ? 6000 : Math.max(2200, t.length * 70)); };
+export const closeToast = () => set({ toast: null });
 export const guard = async <T,>(p: Promise<T>): Promise<T | undefined> => { try { return await p; } catch (e) { if ((e as ApiError).code !== "cancelled") toast(words(e)); return undefined; } };
 
 // ------------------------------------------------------------------ helpers
@@ -81,7 +88,9 @@ function apply(m: Msg) {
   if (c) {
     const isNew = !c.last || m.id > c.last.id;
     const counts = isNew && m.sender !== S.me && m.kind !== "system" && m.kind !== "call" && !m.deleted && m.id > (mine(c)?.read ?? 0);
-    if (isNew || m.id === c.last!.id) patch.chats = { ...S.chats, [c.id]: { ...c, last: m, unread: c.unread + (counts ? 1 : 0) } };
+    const pins = m.deleted ? c.pins?.filter((x) => x.id !== m.id) : c.pins?.map((x) => (x.id === m.id ? m : x));
+    if (isNew || m.id === c.last!.id) patch.chats = { ...S.chats, [c.id]: { ...c, pins, last: m, unread: c.unread + (counts ? 1 : 0) } };
+    else if (c.pins?.some((x) => x.id === m.id)) patch.chats = { ...S.chats, [c.id]: { ...c, pins } };
   }
   if (m.sender === S.me && S.pending.some((p) => p.cid === m.cid)) { patch.pending = S.pending.filter((p) => p.cid !== m.cid); saveOutbox(patch.pending); }
   const ty = S.typing[m.chat];
@@ -89,12 +98,25 @@ function apply(m: Msg) {
   set(patch);
 }
 
+/** The sounds of a chat: its own, then those of its list, then the ones for the whole app. */
+export function soundOf(chat: string) {
+  const l = S.chats[chat]?.look ?? {}, g = S.prefs.lists?.find((x) => x.chats.includes(chat) && (x.t || x.r));
+  return { tone: l.t || g?.t || S.prefs.tone, ring: l.r || g?.r || S.prefs.ring };
+}
+/** The colour of a chat, in the same order. */
+export const colourOf = (c: Chat) => c.look?.c || S.prefs.lists?.find((x) => x.c && x.chats.includes(c.id))?.c || "";
+function heard(m: Msg) {
+  const c = S.chats[m.chat]; if (!c || c.muted || c.archived || S.prefs.quiet || S.call || m.kind === "system" || m.kind === "call") return;
+  if (!visible() && "Notification" in window && Notification.permission === "granted") return; // the phone makes its own sound then
+  ding(soundOf(m.chat).tone, visible() && S.active === m.chat);
+}
+
 let gotT = 0;
 const ackSoon = () => { clearTimeout(gotT); gotT = window.setTimeout(() => rpc("mark").catch(() => {}), 400); };
 
 function onEvent(ev: string, p: any) {
   switch (ev) {
-    case "msg": apply(p); if (p.sender !== S.me) ackSoon(); break;
+    case "msg": { const fresh = p.sender !== S.me && !p.deleted && p.id > (S.chats[p.chat]?.last?.id ?? 0); apply(p); if (p.sender !== S.me) ackSoon(); if (fresh) heard(p); break; }
     case "chat": set({ chats: { ...S.chats, [p.id]: p } }); break;
     case "member": set({ members: { ...S.members, [p.id]: p } }); break;
     case "tick": {
@@ -107,6 +129,9 @@ function onEvent(ev: string, p: any) {
     case "hide": dropMsg(p.chat, p.id); refreshSoon(); break;
     case "cleared": set({ msgs: { ...S.msgs, [p.chat]: [] }, end: { ...S.end, [p.chat]: true } }); break;
     case "refresh": set({ msgs: {}, end: {} }); resync().then(() => { if (S.active) return loadMore(S.active, true); }).catch(() => {}); break;
+    case "prefs": set({ prefs: p }); paint(p); break;
+    case "privacy": set({ privacy: p }); break;
+    case "stars": setStars(p.ids, p.on); break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
   }
@@ -137,8 +162,9 @@ export function resync(): Promise<void> {
       }
       rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
-      for (const id in chats) { const l = S.chats[id]?.last; if (l && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      for (const id in chats) { const l = S.chats[id]?.last; if (l && !(l.exp && l.exp <= now()) && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      if (b.v >= 3) paint(b.prefs);
       if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });
       if (Object.values(chats).some((c) => c.last && c.last.id > (mine(c)?.got ?? 0))) ackSoon();
     } while (again);
@@ -166,9 +192,19 @@ export async function start() {
   window.addEventListener("online", wake);
   window.addEventListener("focus", wake);
   setInterval(() => { if (S.phase !== "in") return; if (visible()) beat(); }, 25_000);
+  setInterval(expire, 5000);
+  // Locked chats lock again when Hearth has been out of sight for a moment.
+  let hid = 0; document.addEventListener("visibilitychange", () => { if (!visible()) hid = window.setTimeout(lock, 20_000); else clearTimeout(hid); });
   // If the live connection is down, keep checking so messages still arrive.
   setInterval(() => { if (S.phase === "in" && !S.live && visible()) { resync().catch(() => {}); flush(); } }, 10_000);
   navigator.serviceWorker?.addEventListener("message", (e) => e.data?.open && openChat(e.data.open));
+}
+/** Messages whose time is over leave the screen at once. The server deletes them as well. */
+function expire() {
+  if (S.phase !== "in") return; const t = now(), dead = (m: Msg | null | undefined) => !!m?.exp && m.exp <= t; let msgs = S.msgs, hit = false;
+  for (const id in msgs) if (msgs[id].some(dead)) { msgs = { ...msgs, [id]: msgs[id].filter((m) => !dead(m)) }; hit = true; }
+  if (Object.values(S.chats).some((c) => dead(c.last) || c.pins?.some(dead))) { hit = true; refreshSoon(); }
+  if (hit) set({ msgs });
 }
 const beat = () => rpc("presence").catch(() => {});
 
@@ -186,7 +222,7 @@ async function enter(uid: string) {
   history.replaceState(null, "", location.pathname);
   connect(uid); flush();
 }
-function reset() { if (ch) supa.removeChannel(ch); ch = null; rev = 0; S = { ...blank, phase: "out", toast: S.toast }; subs.forEach((f) => f()); }
+function reset() { if (ch) supa.removeChannel(ch); ch = null; rev = 0; S = { ...blank, phase: "out", toast: S.toast }; paint({}); subs.forEach((f) => f()); }
 export async function signOut() {
   if (S.me) localStorage.removeItem(`outbox:${S.me}`);
   try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await rpc("drop_push", { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch { /* notifications were never on */ }
@@ -196,9 +232,12 @@ export async function signOut() {
 // ------------------------------------------------------------------ actions
 export function openChat(id: string | null) {
   if (id && !S.chats[id]) return;
-  set({ active: id });
+  set({ active: id, sel: S.sel?.kind === "msg" ? null : S.sel });
   if (id && !S.msgs[id]) guard(loadMore(id));
 }
+/** Opens a chat at one message. */
+export function jumpTo(m: Msg) { openChat(m.chat); set({ goto: m.id }); }
+export const arrived = () => set({ goto: null });
 const loading = new Set<string>();
 export async function loadMore(id: string, fresh = false) {
   if (loading.has(id) || (S.end[id] && !fresh)) return;
@@ -220,6 +259,7 @@ export async function loadUntil(chat: string, id: number) {
 const marked: Record<string, number> = {};
 export function markRead(id: string) {
   const c = S.chats[id]; const last = c?.last?.id ?? 0;
+  if (c?.marked && visible()) { set({ chats: { ...S.chats, [id]: { ...c, marked: false } } }); guard(rpc("chat_set", { p_chats: [id], p: { marked: false } })); }
   if (!c || !visible() || last <= Math.max(mine(c)?.read ?? 0, marked[id] ?? 0)) return;
   marked[id] = last;
   set({ chats: { ...S.chats, [id]: { ...c, unread: 0 } } });
@@ -253,8 +293,8 @@ export async function flush() {
     }
   } finally { flushing = false; }
 }
-export function sendText(chat: string, body: string, reply: Reply | null, fwd = false) {
-  const p: Pending = { cid: crypto.randomUUID(), chat, kind: "text", body, file: null, reply, fwd, at: Date.now(), state: "sending" };
+export function sendText(chat: string, body: string, reply: Reply | null, fwd = false, link: LinkInfo | null = null) {
+  const p: Pending = { cid: crypto.randomUUID(), chat, kind: "text", body, file: link && body.includes(link.u) ? { link } : null, reply, fwd, at: Date.now(), state: "sending" };
   set({ pending: [...S.pending, p] }); saveOutbox(S.pending); flush();
 }
 
@@ -276,8 +316,8 @@ async function runFile(cid: string) {
   if (!job || !p) return;
   try {
     if (!job.info) {
-      const big = job.prep.blob.size > CHAT_MAX;
-      job.up = upload(job.prep.blob, job.prep.name, big ? "link" : "chat", (n) => patchPending(cid, { progress: n }), 7);
+      const big = job.prep.blob.size > CHAT_MAX, ttl = S.chats[p.chat]?.ttl ?? 0;
+      job.up = upload(job.prep.blob, job.prep.name, big ? "link" : "chat", (n) => patchPending(cid, { progress: n }), 7, job.prep.meta.once ? { once: true } : ttl ? { keep: ttl / 86400 + 1 } : {});
       const r = await job.up.promise;
       job.info = { id: r.id, name: job.prep.name, size: job.prep.blob.size, mime: job.prep.blob.type || "application/octet-stream", ...job.prep.meta, ...(r.expires ? { exp: r.expires } : {}) };
     }
@@ -295,7 +335,7 @@ export function discard(cid: string) {
 
 export async function forward(m: Msg, chats: string[]) {
   for (const c of chats) {
-    if (m.kind === "text") sendText(c, m.body, null, true);
+    if (m.kind === "text") sendText(c, m.body, null, true, m.file?.link ?? null);
     else if (CARDS.includes(m.kind)) sendCard(c, m.kind as "poll", m.body, m.file as unknown as Poll);
     else await deliver({ cid: crypto.randomUUID(), chat: c, kind: m.kind, body: m.body, file: m.file, reply: null, fwd: true, at: Date.now(), state: "sending" });
   }
@@ -340,4 +380,53 @@ export async function enablePush(): Promise<boolean> {
   const j = sub.toJSON();
   await rpc("save_push", { p_endpoint: sub.endpoint, p_p256dh: j.keys!.p256dh, p_auth: j.keys!.auth });
   return true;
+}
+
+// ------------------------------------------------------- your own settings
+const setStars = (ids: number[], on: boolean) => { const stars = { ...S.stars }; for (const i of ids) if (on) stars[i] = true; else delete stars[i]; set({ stars }); };
+export async function star(ids: number[], on: boolean) { setStars(ids, on); try { await rpc("star", { p_ids: ids, p_on: on }); } catch (e) { setStars(ids, !on); toast(words(e)); } }
+export const pinMsg = (m: Msg, on: boolean) => guard(rpc("pin_message", { p_id: m.id, p_on: on }));
+
+type ChatPrefs = Partial<Pick<Chat, "muted" | "pinned" | "archived" | "fav" | "marked" | "locked" | "look">>;
+/** Changes chats for you alone. The screen follows at once; if the server says no, it goes back. */
+export async function setChats(ids: string[], p: ChatPrefs) {
+  const was = S.chats, n = { ...S.chats }; for (const i of ids) if (n[i]) n[i] = { ...n[i], ...p }; set({ chats: n });
+  try { await rpc("chat_set", { p_chats: ids, p }); } catch (e) { const back = { ...S.chats }; for (const i of ids) if (was[i]) back[i] = { ...back[i], ...Object.fromEntries(Object.keys(p).map((k) => [k, was[i][k as keyof Chat]])) }; set({ chats: back }); toast(words(e)); }
+}
+export async function savePrefs(p: { [K in keyof Prefs]: Prefs[K] | null }) {
+  const was = S.prefs, prefs = Object.fromEntries(Object.entries({ ...was, ...p }).filter(([, v]) => v !== null && v !== undefined)) as Prefs; set({ prefs }); paint(prefs);
+  try { await rpc("save_prefs", { p }); } catch (e) { set({ prefs: was }); paint(was); toast(words(e)); }
+}
+export async function savePrivacy(p: { seen: boolean; read: boolean }) { const was = S.privacy; set({ privacy: p }); try { await rpc("save_privacy", { p_seen: p.seen, p_read: p.read }); refreshSoon(); } catch (e) { set({ privacy: was }); toast(words(e)); } }
+/** Deletes chats for you. Groups are left first if you ask for it. */
+export async function deleteChats(ids: string[], leave: boolean) {
+  for (const id of ids) {
+    const c = S.chats[id]; if (!c) continue;
+    if (S.active === id) openChat(null);
+    await rpc("clear_chat", { p_chat: id });
+    if (c.kind === "group" && leave) await rpc("remove_member", { p_chat: id, p_user: S.me }); else if (c.pinned || c.archived || c.fav) await rpc("chat_set", { p_chats: [id], p: { pinned: false, archived: false, fav: false } });
+  }
+}
+/** Opens a photo, video or voice message that can be seen one time. */
+export const openOnce = (m: Msg) => rpc<{ file: FileInfo; last: boolean }>("open_once", { p_id: m.id });
+export const burn = (id: string) => void filesApi(`files/${id}`, { method: "DELETE" }).catch(() => {});
+
+// -------------------------------------------------------- what is picked
+let skip = 0;
+const enterSel = () => { if (!history.state?.sel) history.pushState({ ...history.state, sel: 1 }, ""); };
+export function pick(kind: "chat" | "msg", id: string, at?: { x: number; y: number }) {
+  const s = S.sel?.kind === kind ? S.sel : null, ids = s ? (s.ids.includes(id) ? s.ids.filter((x) => x !== id) : [...s.ids, id]) : [id];
+  if (!ids.length) return unpick(); set({ sel: { kind, ids, at: s ? undefined : at } }); enterSel();
+}
+export const setAt = (at: { x: number; y: number }) => S.sel && set({ sel: { ...S.sel, at } });
+export const pickDone = () => S.sel?.at && set({ sel: { ...S.sel, at: undefined } });
+export function unpick() { if (!S.sel) return; set({ sel: null }); if (history.state?.sel) { skip++; history.back(); } }
+export function openFolder(f: "archived" | "locked") { set({ folder: f, sel: null }); history.pushState({ folder: 1 }, ""); }
+export function closeFolder() { set({ folder: "", sel: null }); if (history.state?.folder) { skip++; history.back(); } }
+export const unlock = () => set({ unlocked: true });
+export const lock = () => { if (S.unlocked) set({ unlocked: false }); };
+/** The phone's back button: first what is picked, then the chat, then the folder. */
+export function goBack() {
+  if (skip) { skip--; return; }
+  if (S.call && !S.small) shrinkCall(true); else if (S.sel) set({ sel: null }); else if (S.active) openChat(null); else if (S.folder) set({ folder: "" });
 }
