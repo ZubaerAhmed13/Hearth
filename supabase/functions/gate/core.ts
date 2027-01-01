@@ -116,6 +116,20 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
         return out({ sent });
       }
+      // Invitations, changes and reminders of a meeting. The database says what is due, and says it only once, so anyone may ask.
+      case "meet": {
+        const p = await rpc("svc_meet_due", { p_room: str(b.id, 40) }); if (!p?.list?.length) return out({ sent: 0 });
+        const keys = await vapid(rpc, env), when = (() => { if (!p.at) return ""; try { return new Date(p.at).toLocaleString("en-GB", { timeZone: p.tz, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } })();
+        const text: Record<string, string> = { invite: when ? `${p.from} invites you: ${when}` : `${p.from} invites you to a meeting`, changed: `New time: ${when}`, cancelled: "This meeting was cancelled", now: `${p.from} asks you to join now`, soon: p.at && p.at > Date.now() + 90_000 ? `Starts in ${Math.round((p.at - Date.now()) / 60_000)} minutes` : "Starts now" };
+        const gone: string[] = []; let sent = 0;
+        await Promise.all(p.list.map(async (s: any) => {
+          const body = JSON.stringify({ title: p.title, body: text[s.kind], meet: p.room, ...(s.kind === "cancelled" ? { off: 1 } : {}) });
+          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, s.kind === "now" ? 120 : s.kind === "soon" ? 900 : 86400).catch(() => 0);
+          if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++;
+        }));
+        if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
+        return out({ sent });
+      }
       // Who is asking, read from the server and not from the request.
       case "signin": {
         const c = await asker(); if (!c) return fail("not_signed_in", 401);

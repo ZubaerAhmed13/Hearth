@@ -66,3 +66,10 @@ export function tone(kind: "in" | "out", key = RING): () => void {
   go(); const i = window.setInterval(go, t.every! * 1000);
   return () => { clearInterval(i); navigator.vibrate?.(0); x.close().catch(() => {}); };
 }
+
+/** Two soft beeps every few seconds: somebody else is calling while you are on the phone. */
+export function knockTone(): () => void {
+  let x: AudioContext; try { x = new AudioContext(); } catch { return () => {}; }
+  const go = () => { x.resume().catch(() => {}); play(x, { name: "", v: "soft", n: [[425, 0, 0.18, 0.6], [425, 0.34, 0.18, 0.6]] }, 0.14, x.destination); navigator.vibrate?.(150); };
+  go(); const i = window.setInterval(go, 4000); return () => { clearInterval(i); x.close().catch(() => {}); };
+}

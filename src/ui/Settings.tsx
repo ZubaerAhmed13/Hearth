@@ -53,20 +53,6 @@ export function FilesPage() {
   );
 }
 
-export async function newMeeting(title: string) { const r = await filesApi<{ id: string }>("meet", { method: "POST", body: { title } }); return { id: r.id, url: `${location.origin}/m/${r.id}` }; }
-export function MeetingsPage() {
-  const [list, setList] = useState<{ id: string; title: string; expires: number }[] | null>(null), [title, setTitle] = useState(""), [made, setMade] = useState<{ url: string } | null>(null), [busy, setBusy] = useState(false), [ask, setAsk] = useState<{ id: string; title: string } | null>(null);
-  const load = () => guard(filesApi("meet")).then((x) => x && setList(x)); useEffect(() => { load(); }, []);
-  const make = async () => { setBusy(true); const m = await guard(newMeeting(title)); setBusy(false); if (m) { setMade(m); setTitle(""); load(); } };
-  const members = useStore((s) => s.members), cast = Object.values(members).filter((m) => !m.disabled).slice(0, 6);
-  return <Page title="Meetings" sub="Video for up to 15 people. Guests join with a link, after you let them in.">
-    <section className="start">{made ? <div className="upbox"><b>Your meeting is ready</b><input className="field" readOnly value={made.url} onFocus={(e) => e.target.select()} aria-label="Meeting link" /><div className="row"><a className="btn dark" href={made.url} target="_blank" rel="noopener"><Icon n="video" w="fill" />Join now</a><button className="btn plain" onClick={() => shareText("Join my meeting", made.url)}><Icon n="share" />Share link</button></div></div>
-      : <form onSubmit={(e) => { e.preventDefault(); make(); }}><div className="cast" aria-hidden="true">{[...cast, ...[0, 1, 2, 3, 4, 5].slice(cast.length)].map((m, i) => typeof m === "number" ? <span key={i} className="seat"><Icon n="plus" /></span> : <span key={i} style={tint(m.id)}><Avatar id={m.id} name={m.name} src={m.avatar} size={46} /></span>)}</div><input className="field" placeholder="What is it about? (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} aria-label="Meeting name" /><button className="btn dark big" disabled={busy}><Icon n="video" w="fill" />New meeting</button></form>}</section>
-    {!!list?.length && <section className="group"><h2>Your meeting links</h2><ul>{list.map((m) => <li key={m.id} className="rowi"><i className="ai a2"><Icon n="video" w="fill" /></i><span className="ft"><b>{m.title}</b><small>{until(m.expires)}</small></span><IconBtn n="share" label={`Share ${m.title}`} onClick={() => shareText(m.title, `${location.origin}/m/${m.id}`)} /><IconBtn n="trash" label={`Delete ${m.title}`} onClick={() => setAsk(m)} /><a className="btn small sun" href={`/m/${m.id}`} target="_blank" rel="noopener">Join</a></li>)}</ul></section>}
-    {ask && <Confirm title="Delete this meeting?" text="The link stops working, and anyone in the meeting has to leave." yes="Delete" onYes={() => guard(filesApi(`meet/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}
-  </Page>;
-}
-
 export function SharePage({ id }: { id: string }) {
   const [f, setF] = useState<any>(null), [bad, setBad] = useState("");
   useEffect(() => { filesApi(`share/${id}`, {}, false).then((x) => { setF(x); document.title = x.name; }).catch((e) => setBad((e as ApiError).code === "not_found" ? "It has expired or was deleted. Ask for a new link." : words(e))); }, [id]);

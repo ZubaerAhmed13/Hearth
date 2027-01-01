@@ -33,13 +33,17 @@ export type State = {
   /** Chats or messages that are picked, the part of the chat list that is open, and whether locked chats may be shown. */
   sel: { kind: "chat" | "msg"; ids: string[]; at?: { x: number; y: number } } | null; goto: number | null; folder: "" | "archived" | "locked"; unlocked: boolean;
   /** Someone is calling me, and the call I am in. */
-  ring: Msg | null; call: { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null } | null; small: boolean;
+  ring: Msg | null; call: Ongoing | null; /** A second call that waits. */ held: Ongoing | null; small: boolean;
+  /** The database knows planned meetings and the list of calls. The number goes up when a meeting changed. */
+  meets: boolean; meetAt: number; soon: Soon | null;
 };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, small: false };
+export type Ongoing = { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null };
+export type Soon = { kind: "invite" | "changed" | "cancelled" | "now" | "soon"; room: string; title: string; from: string; next: number | null };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
-const set = (p: Partial<State>) => { S = { ...S, ...p }; subs.forEach((f) => f()); };
+export const set = (p: Partial<State>) => { S = { ...S, ...p }; subs.forEach((f) => f()); };
 export const useStore = <T,>(sel: (s: State) => T) => useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => sel(S));
 
 let toastT = 0;
@@ -68,8 +72,8 @@ export const now = () => Date.now() + skew;
 const RING = 46_000; let ringT = 0;
 /** Starts, updates or stops ringing on this device. */
 function phone(m: Msg) {
-  const f = m.file as unknown as CallInfo | null, mineNow = S.call?.msg?.id === m.id;
-  if (mineNow) set({ call: { ...S.call!, msg: m } });
+  const f = m.file as unknown as CallInfo | null, mineNow = S.call?.msg?.id === m.id || S.held?.msg?.id === m.id;
+  if (S.call?.msg?.id === m.id) set({ call: { ...S.call, msg: m } }); else if (S.held?.msg?.id === m.id) set({ held: { ...S.held, msg: m } });
   const left = m.at + RING - now(), rings = !m.deleted && !!f && f.state === "ringing" && m.sender !== S.me && !f.in.includes(S.me) && !f.no.includes(S.me) && left > 0 && !mineNow;
   if (rings) { if (S.ring?.id !== m.id || S.ring.rev < m.rev) set({ ring: m }); clearTimeout(ringT); ringT = window.setTimeout(() => set({ ring: null }), left); }
   else if (S.ring?.id === m.id) { clearTimeout(ringT); set({ ring: null }); hush(m.chat); }
@@ -137,6 +141,7 @@ function onEvent(ev: string, p: any) {
     case "stars": setStars(p.ids, p.on); break;
     case "signin": if (p.session !== S.session) set({ alert: p.agent || "" }); break;
     case "out": if (p.sessions?.includes(S.session)) { toast("You were signed out on this device."); signOut(); } break;
+    case "meet": set({ meetAt: S.meetAt + 1, ...(["invite", "changed", "cancelled", "now", "soon"].includes(p.kind) ? { soon: p } : S.soon?.room === p.room && p.kind === "gone" ? { soon: null } : {}) }); break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
   }
@@ -168,7 +173,7 @@ export function resync(): Promise<void> {
       rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
       for (const id in chats) { const l = S.chats[id]?.last; if (l && !(l.exp && l.exp <= now()) && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, meets: b.v >= 5, meetAt: S.meetAt + 1, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
       if (b.v >= 3) paint(b.prefs);
       if (b.fresh) gate("signin").catch(() => {});
       if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });
@@ -369,13 +374,21 @@ export async function saveProfile(name: string, about: string, avatar: string | 
 
 // -------------------------------------------------------------------- calls
 export function startCall(chat: string, video: boolean) { if (S.call) { set({ small: false }); return; } set({ call: { key: Date.now(), chat, video, out: true, msg: null }, small: false }); }
-export function takeCall(m: Msg) { const f = m.file as unknown as CallInfo; clearTimeout(ringT); hush(m.chat); hang.up?.(); set({ ring: null, call: null, small: false }); setTimeout(() => { set({ call: { key: Date.now(), chat: m.chat, video: f.video, out: false, msg: m } }); openChat(m.chat); }, 0); }
-/** How the call on screen is hung up, so that another one can be taken. */
-export const hang: { up: (() => void) | null } = { up: null };
+/** Rings somebody from anywhere in the app. */
+export async function callPerson(u: string, video: boolean) { const c = Object.values(S.chats).find((x) => x.kind === "direct" && !x.self && x.members.some((m) => m.u === u)) ?? (await rpc<Chat>("start_direct", { p_user: u })); if (!S.chats[c.id]) set({ chats: { ...S.chats, [c.id]: c } }); startCall(c.id, video); }
+/** Answers. The call that is going on ends, or waits if `hold` is set. */
+export function takeCall(m: Msg, hold = false) {
+  const f = m.file as unknown as CallInfo, old = S.call; clearTimeout(ringT); hush(m.chat); if (old && !hold) hangs.get(old.key)?.();
+  set({ ring: null, call: { key: Date.now(), chat: m.chat, video: f.video, out: false, msg: m }, held: hold ? old : S.held, small: false }); openChat(m.chat);
+}
+/** How each call is hung up. */
+export const hangs = new Map<number, () => void>();
 export function refuseCall(m: Msg) { clearTimeout(ringT); set({ ring: null }); hush(m.chat); rpc<Msg>("call_decline", { p_id: m.id }).then(apply).catch(() => {}); }
-export const callMsg = (m: Msg) => { if (S.call) set({ call: { ...S.call, msg: m } }); apply(m); };
+export const callMsg = (key: number, m: Msg) => { if (S.call?.key === key) set({ call: { ...S.call, msg: m } }); else if (S.held?.key === key) set({ held: { ...S.held, msg: m } }); apply(m); };
 export const callDo = async (fn: "call_answer" | "call_end", id: number) => { const m = await rpc<Msg>(fn, { p_id: id }); apply(m); return m; };
-export const closeCall = (key: number) => { if (S.call?.key === key) set({ call: null, small: false }); };
+/** When one call is over, the one that waited goes on. */
+export const closeCall = (key: number) => { if (S.call?.key === key) set({ call: S.held, held: null, small: false }); else if (S.held?.key === key) set({ held: null }); };
+export const swapCalls = () => { if (S.call && S.held) set({ call: S.held, held: S.call, small: false }); };
 export const shrinkCall = (small: boolean) => set({ small });
 
 /** For the person who manages Hearth. The account goes first, then the files nobody uses any more. */

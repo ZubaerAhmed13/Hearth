@@ -1,7 +1,8 @@
 // File storage for Hearth. Every byte that enters or leaves storage passes the
 // Vault below, which refuses anything that would go past the free limits.
 import { DurableObject } from "cloudflare:workers";
-import type { Meeting, Room } from "./room";
+import { type Meeting, type Report, Room, ping, until } from "./room";
+import { type Plan, nextAt } from "../src/meet/when";
 export { Room } from "./room";
 
 export interface Env {
@@ -11,6 +12,8 @@ export interface Env {
   CALLS_APP_ID?: string;
   CALLS_SECRET?: string;
   CALLS_URL?: string; // only for tests
+  AI?: Ai;
+  AI_URL?: string; // only for tests
   ASSETS: Fetcher;
   SUPABASE_URL: string;
   SUPABASE_KEY: string;
@@ -20,8 +23,9 @@ export interface Env {
 // Cloudflare R2 free tier: 10 GB stored, 1,000,000 writes, 10,000,000 reads a month.
 // These stay under it on purpose. Raising them can cost money.
 const GB = 1_000_000_000;
+// Captions: Workers AI gives 10,000 units a day for free, and one minute of speech costs about 47. This stops at 180 minutes a day.
 // Meetings: Cloudflare Realtime sends 1,000 GB a month for free. The count here is on the high side, and stops at 800.
-const HARD = { chat: 4.9 * GB, link: 4.9 * GB, writes: 900_000, reads: 9_000_000, meet: 800 * GB };
+const HARD = { chat: 4.9 * GB, link: 4.9 * GB, writes: 900_000, reads: 9_000_000, meet: 800 * GB, ai: 180 * 60 };
 const MAX_FILE = { chat: 100 * 1024 * 1024, link: 3 * 1024 ** 3 };
 const PART = 8 * 1024 * 1024;
 const DAY = 86_400_000;
@@ -52,6 +56,9 @@ export class Vault extends DurableObject<Env> {
       create table if not exists meet_meter(month text primary key, bytes integer not null default 0);
       create table if not exists meetings(id text primary key, title text not null, owner text not null, by_name text not null, created integer not null, expires integer not null);`);
     if (!this.sql.exec("select 1 from pragma_table_info('meetings') where name='call'").toArray().length) this.sql.exec("alter table meetings add column call integer not null default 0");
+    if (!this.sql.exec("select 1 from pragma_table_info('meetings') where name='info'").toArray().length) this.sql.exec("alter table meetings add column info text not null default '{}'");
+    this.sql.exec(`create table if not exists ai_meter(day text primary key, secs real not null default 0);
+      create table if not exists reports(id text primary key, owner text not null, at integer not null, data text not null);`);
     if (!this.sql.exec("select 1 from pragma_table_info('files') where name='once'").toArray().length) this.sql.exec("alter table files add column once integer not null default 0");
   }
 
@@ -160,24 +167,45 @@ export class Vault extends DurableObject<Env> {
     this.sql.exec("insert into meet_meter(month,bytes) values(?,?) on conflict(month) do update set bytes=bytes+excluded.bytes", this.month(), bytes);
     return true;
   }
-  /** `call` is a call from a chat: it is not listed, and is gone when everyone has left. */
-  async meetNew(m: Member, title: string, call = false): Promise<Res<{ id: string }>> {
+  private aiUsed() { return this.sql.exec<{ secs: number }>("select secs from ai_meter where day=?", new Date().toISOString().slice(0, 10)).toArray()[0]?.secs ?? 0; }
+  /** Seconds of speech that can still become captions today. */
+  aiLeft() { return Math.max(0, Math.floor(this.caps.ai - this.aiUsed())); }
+  aiSpend(secs: number) {
+    if (this.aiUsed() + secs > this.caps.ai) return false; const day = new Date().toISOString().slice(0, 10);
+    this.sql.exec("delete from ai_meter where day<>?", day); this.sql.exec("insert into ai_meter(day,secs) values(?,?) on conflict(day) do update set secs=secs+excluded.secs", day, secs);
+    return true;
+  }
+  /** A call from a chat is not listed, and is gone when everyone has left. */
+  async meetNew(m: Member, title: string, call = false, more: Partial<Meeting> = {}): Promise<Res<{ id: string }>> {
     const now = Date.now();
     this.sql.exec("delete from meetings where expires<=?", now);
     if (this.meetUsed() >= this.caps.meet * 0.995) return no("meet_full", 507);
-    if (this.sql.exec<{ c: number }>("select count(*) c from meetings where owner=? and call=?", m.id, +call).one().c >= (call ? 60 : 20)) return no(call ? "busy" : "too_many");
-    const x: Meeting = { id: id(16), title: title.replace(/\s+/g, " ").trim().slice(0, 60) || `${m.name}'s meeting`, owner: m.id, by: m.name, created: now, expires: now + (call ? DAY / 2 : 7 * DAY), call };
+    if (this.sql.exec<{ c: number }>("select count(*) c from meetings where owner=? and call=?", m.id, +call).one().c >= (call ? 60 : 40)) return no(call ? "busy" : "too_many");
+    const x: Meeting = { ...more, id: id(16), title: title.replace(/\s+/g, " ").trim().slice(0, 80) || `${m.name}'s meeting`, owner: m.id, by: m.name, created: now, expires: call ? now + DAY / 2 : until(more, now), call };
     await this.env.ROOM.get(this.env.ROOM.idFromName(x.id)).create(x);
-    this.sql.exec("insert into meetings(id,title,owner,by_name,created,expires,call) values(?,?,?,?,?,?,?)", x.id, x.title, x.owner, x.by, x.created, x.expires, +call);
+    this.sql.exec("insert into meetings(id,title,owner,by_name,created,expires,call,info) values(?,?,?,?,?,?,?,?)", x.id, x.title, x.owner, x.by, x.created, x.expires, +call, JSON.stringify(more));
     return { ok: true, id: x.id };
   }
-  meetInfo(mid: string): Res<{ title: string; by: string }> {
-    const x = this.sql.exec<{ title: string; by_name: string }>("select title, by_name from meetings where id=? and expires>?", mid, Date.now()).toArray()[0];
-    return x ? { ok: true, title: x.title, by: x.by_name } : no("not_found", 404);
+  private info_(mid: string) { return this.sql.exec<{ title: string; by_name: string; info: string; created: number; expires: number; owner: string }>("select title, by_name, info, created, expires, owner from meetings where id=? and expires>?", mid, Date.now()).toArray()[0]; }
+  /** What anyone with the link may know before they are let in. */
+  meetInfo(mid: string): Res<{ title: string; by: string; access?: string } & Partial<Plan>> {
+    const x = this.info_(mid); if (!x) return no("not_found", 404);
+    const { start, mins, tz, rep, until, access } = JSON.parse(x.info) as Partial<Meeting>; return { ok: true, title: x.title, by: x.by_name, start, mins, tz, rep, until, access };
   }
-  meetList(m: Member) { return this.sql.exec<{ id: string; title: string; created: number; expires: number }>("select id,title,created,expires from meetings where owner=? and call=0 and expires>? order by created desc", m.id, Date.now()).toArray(); }
-  meetOwned(m: Member, mid: string) { return m.owner || !!this.sql.exec("select 1 from meetings where id=? and owner=?", mid, m.id).toArray().length; }
+  /** Settings of several meetings at once, for the person's own list. */
+  meetMany(ids: string[]) { return Object.fromEntries(ids.slice(0, 200).map((i) => [i, this.info_(i)]).filter(([, x]) => x).map(([i, x]: any) => { const { access, guests, allow } = JSON.parse(x.info); return [i, { access: access ?? "members", guests: guests ?? "lobby", allow, expires: x.expires }]; })); }
+  /** Meetings from before the list moved to the database. */
+  meetOld(m: Member) { return this.sql.exec<{ id: string; title: string; created: number; expires: number; info: string }>("select id,title,created,expires,info from meetings where owner=? and call=0 and expires>? order by created desc", m.id, Date.now()).toArray(); }
+  meetSet(mid: string, p: Partial<Meeting>, title?: string) { const x = this.info_(mid); if (!x) return; const info = { ...JSON.parse(x.info), ...p }; this.sql.exec("update meetings set info=?, title=?, expires=? where id=?", JSON.stringify(info), title ?? x.title, until(info, x.created), mid); return until(info, x.created); }
+  meetOwned(m: Member, mid: string, only = false) { return (m.owner && !only) || !!this.sql.exec("select 1 from meetings where id=? and owner=?", mid, m.id).toArray().length; }
   meetGone(mid: string) { this.sql.exec("delete from meetings where id=?", mid); }
+  /** Who was there, for the organizer only. Kept for 90 days. */
+  meetReport(owner: string, r: Report) {
+    this.sql.exec("delete from reports where at<?", Date.now() - 90 * DAY); this.sql.exec("insert into reports(id,owner,at,data) values(?,?,?,?)", id(12), owner, r.from, JSON.stringify(r));
+    this.sql.exec("delete from reports where owner=? and id not in (select id from reports where owner=? order by at desc limit 100)", owner, owner);
+  }
+  reports(m: Member) { return this.sql.exec<{ id: string; at: number; data: string }>("select id,at,data from reports where owner=? and at>? order by at desc", m.id, Date.now() - 90 * DAY).toArray().map((x) => ({ id: x.id, ...(JSON.parse(x.data) as Report) })); }
+  reportGone(m: Member, rid: string) { this.sql.exec("delete from reports where owner=? and (id=? or ?='all')", m.id, rid, rid); }
 
   async remove(fid: string, m: Member | null, token: string | null): Promise<Res<{}>> {
     const f = fid[0] === "~" && m?.owner ? this.sql.exec<Row>("select * from files where rowid=?", Number(fid.slice(1)) || 0).toArray()[0] : this.get(fid);
@@ -191,6 +219,7 @@ export class Vault extends DurableObject<Env> {
   async removeOwner(uid: string, keep: string[]) {
     const stay = new Set(keep);
     for (const x of this.sql.exec<{ id: string }>("select id from meetings where owner=?", uid).toArray()) { await this.env.ROOM.get(this.env.ROOM.idFromName(x.id)).end("ended"); this.meetGone(x.id); }
+    this.sql.exec("delete from reports where owner=?", uid);
     const all = this.sql.exec<Row>("select * from files where owner=?", uid).toArray().filter((f) => !stay.has(f.id));
     for (const f of all.filter((f) => f.upload_id)) await this.erase(f);
     const done = all.filter((f) => !f.upload_id);
@@ -222,7 +251,7 @@ export class Vault extends DurableObject<Env> {
   }
 }
 
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, x-key", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
 const reply = (r: Res<object>) => (r.ok ? json(r) : json({ error: r.error }, r.status));
 
@@ -242,6 +271,18 @@ export async function memberByToken(t: string | undefined, env: Env): Promise<Me
   return m;
 }
 
+/** Who wants to come into this room, and what they are there: asked with that person's own sign-in. */
+export type Pass = { id: string; name: string; avatar?: string | null; call: boolean; role: "cohost" | "presenter" | "participant" | null; near: boolean };
+const ask = (fn: string, t: string, args: object, env: Env) => fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify(args) });
+export async function passByToken(t: string, room: string, env: Env): Promise<Pass | null> { const r = await ask("room_pass", t, { p_room: room }, env); if (!r.ok) return null; const p = (await r.json()) as Pass | null; return p?.id ? p : null; }
+
+/** Reads what the person chose for a meeting. */
+function wish(b: any): Partial<Meeting> {
+  const start = Math.floor((Number(b.start) || 0) / 60_000) * 60_000 || null, tz = String(b.tz ?? "UTC").slice(0, 60); try { new Intl.DateTimeFormat("en", { timeZone: tz }); } catch { throw { code: "bad_time" }; }
+  const p: Partial<Meeting> = { access: ["open", "members", "lobby", "restricted"].includes(b.access) ? b.access : "members", guests: b.guests === "no" ? "no" : "lobby", start, mins: Math.max(5, Math.min(720, Math.round(Number(b.mins)) || 60)), tz, rep: start && ["day", "weekday", "week", "month"].includes(b.rep) ? b.rep : "", until: /^\d{4}-\d\d-\d\d$/.test(b.until ?? "") ? b.until : null, allow: b.allow && typeof b.allow === "object" ? Object.fromEntries(["mic", "cam", "share", "chat", "react"].map((k) => [k, b.allow[k] !== false])) : undefined };
+  if (start && nextAt(p as Plan, Date.now() - 3_600_000) === null) throw { code: "bad_time" }; return p;
+}
+
 // Pictures are loaded by the browser itself, which can't send a token. So the token also sits in a cookie that scripts can't read and that only file addresses get.
 const cookie = (req: Request) => /(?:^|;\s*)hs=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
 const fine = new Map<string, number>();
@@ -255,7 +296,7 @@ async function mayOpen(m: Member, t: string, fid: string, env: Env): Promise<boo
 const INLINE = /^(image\/(jpeg|png|webp|gif|avif)|video\/(mp4|webm|quicktime|ogg)|audio\/[a-z0-9.+-]+)$/;
 
 export default {
-  async fetch(req, env): Promise<Response> {
+  async fetch(req, env, ctx): Promise<Response> {
     const url = new URL(req.url), p = url.pathname.split("/").filter(Boolean);
     if (p[0] !== "api" && p[0] !== "f") return env.ASSETS.fetch(req);
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -275,17 +316,44 @@ export default {
         return m ? json(await vault.overview(m)) : json({ error: "not_signed_in" }, 401);
       }
       if (p[1] === "meet") {
-        if (p[2] && !p[3] && req.method === "GET") return reply(await vault.meetInfo(p[2]));
+        if (p[2] && p[2] !== "reports" && !p[3] && req.method === "GET") return reply(await vault.meetInfo(p[2]));
         if (p[2] && p[3] === "trouble" && req.method === "POST") { console.warn("meeting connection:", (await req.text()).slice(0, 160).replace(/[^\w .,:()'-]/g, "")); return json({ ok: true }); }
         if (p[2] && p[3] === "ws") {
           if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400);
           return (await vault.meetInfo(p[2])).ok ? env.ROOM.get(env.ROOM.idFromName(p[2])).fetch(req) : json({ error: "not_found" }, 404);
         }
+        if (p[2] && p[3] === "say" && req.method === "POST") { // a few seconds of speech, for captions
+          const len = Number(req.headers.get("content-length")), key = req.headers.get("x-key") ?? ""; if (!(len > 44 && len < 600_000) || !/^[0-9a-f]{48}$/.test(key) || !(await vault.meetInfo(p[2])).ok) return json({ error: "bad_request" }, 400);
+          return json({ state: await env.ROOM.get(env.ROOM.idFromName(p[2])).say(key, await req.arrayBuffer(), url.searchParams.get("l") ?? "") });
+        }
         const m = await member(req, env);
         if (!m) return json({ error: "not_signed_in" }, 401);
-        if (!p[2] && req.method === "GET") return json(await vault.meetList(m));
-        if (!p[2] && req.method === "POST") { const b = (await req.json()) as any; return reply(await vault.meetNew(m, String(b.title ?? ""), b.call === true)); }
-        if (p[2] && req.method === "DELETE") { if (!(await vault.meetOwned(m, p[2]))) return json({ error: "not_yours" }, 403); await env.ROOM.get(env.ROOM.idFromName(p[2])).end("ended"); await vault.meetGone(p[2]); return json({ ok: true }); }
+        const t = req.headers.get("authorization")!.replace(/^Bearer /, ""), room = (i: string) => env.ROOM.get(env.ROOM.idFromName(i));
+        const sqlError = async (r: Response) => { const d = (await r.json().catch(() => ({}))) as any; return json({ error: /^[a-z_]{3,30}$/.test(d?.message ?? "") ? d.message : "server_error" }, r.status === 401 || r.status === 403 ? 403 : 400); };
+        if (!p[2] && req.method === "GET") {
+          const r = await ask("meet_list", t, {}, env); if (!r.ok) return sqlError(r); const list = (await r.json()) as any[], mine = await vault.meetOld(m), all = await vault.meetMany([...list.map((x) => x.room), ...mine.map((x) => x.id)]);
+          // Only rooms that are really there. A link made before meetings could be planned is shown like any other.
+          return json([...list.filter((x) => all[x.room]), ...mine.filter((x) => !list.some((y) => y.room === x.id)).map((x) => ({ room: x.id, title: x.title, note: "", host: m.id, from: m.name, start: null, next: null, mins: 60, tz: "UTC", rep: "", until: null, made: x.created, answer: null, people: [] }))].map((x) => ({ ...x, ...(x.host === m.id ? all[x.room] : { access: all[x.room].access }), expires: all[x.room].expires })));
+        }
+        if (p[2] === "reports") { if (req.method === "GET") return json(await vault.reports(m)); if (p[3] && req.method === "DELETE") { await vault.reportGone(m, p[3]); return json({ ok: true }); } }
+        if (!p[2] && req.method === "POST") {
+          const b = (await req.json()) as any; if (b.call === true) return reply(await vault.meetNew(m, String(b.title ?? ""), true));
+          const w = wish(b), made = await vault.meetNew(m, String(b.title ?? ""), false, w); if (!made.ok) return reply(made);
+          const r = await ask("meet_save", t, { p_room: made.id, p: { ...w, title: String(b.title ?? "").trim() || `${m.name}'s meeting`, note: String(b.note ?? ""), people: b.people ?? [] } }, env);
+          if (!r.ok) { await room(made.id).end("gone"); return sqlError(r); }
+          ctx.waitUntil(ping(made.id, env)); return json({ id: made.id, meeting: await r.json() });
+        }
+        if (p[2] && p[3] === "ping" && req.method === "POST") { ctx.waitUntil(ping(p[2], env)); return json({ ok: true }); }
+        if (p[2] && !p[3] && req.method === "PUT") {
+          if (!(await vault.meetOwned(m, p[2], true))) return json({ error: "not_yours" }, 403);
+          const b = (await req.json()) as any, w = wish(b), title = String(b.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || `${m.name}'s meeting`;
+          const r = await ask("meet_save", t, { p_room: p[2], p: { ...w, title, note: String(b.note ?? ""), people: b.people ?? [] } }, env); if (!r.ok) return sqlError(r);
+          const expires = await vault.meetSet(p[2], w, title); await room(p[2]).update({ ...w, title, ...(expires ? { expires } : {}) }); ctx.waitUntil(ping(p[2], env)); return json({ id: p[2], meeting: await r.json() });
+        }
+        if (p[2] && !p[3] && req.method === "DELETE") {
+          if (!(await vault.meetOwned(m, p[2]))) return json({ error: "not_yours" }, 403);
+          await ask("meet_cancel", t, { p_room: p[2] }, env); await ping(p[2], env); await room(p[2]).end("ended"); await vault.meetGone(p[2]); return json({ ok: true });
+        }
       }
       if (p[1] === "members" && p[2] && req.method === "DELETE") {
         const m = await member(req, env);
@@ -321,7 +389,8 @@ export default {
         }
       }
       return json({ error: "not_found" }, 404);
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.code === "bad_time") return json({ error: "bad_time" }, 400);
       // If the free daily allowance runs out Cloudflare throws here, so nothing gets through.
       console.error(e);
       return json({ error: "busy" }, 503);

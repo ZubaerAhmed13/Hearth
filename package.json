@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@fontsource-variable/onest": "^6.0.2",
+    "@mediapipe/selfie_segmentation": "^0.1.1675465747",
     "@phosphor-icons/react": "^2.1.10",
     "@sapphi-red/web-noise-suppressor": "^0.4.2",
     "@supabase/supabase-js": "^2.121.0",

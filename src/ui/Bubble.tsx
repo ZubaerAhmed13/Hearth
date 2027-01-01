@@ -6,7 +6,7 @@ import { Avatar, hhmm, Icon, tint, until } from "./bits";
 import { CallCard, ContactCard, EventCard, PlaceCard, PollCard } from "./Cards";
 
 const LINK = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
-const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}$`);
+const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}(?:#[0-9a-f]{24})?$`);
 export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 && MEET.test(x) ? <a key={i} className="mlink" href={x} target="_blank" rel="noopener"><Icon n="video" s={20} />Join meeting</a> : i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
 export const kindWord = (k: string, name?: string) => ({ image: "Photo", video: "Video", audio: "Voice message", file: name || "File", location: "Location", contact: "Contact", poll: "Poll", event: "Event", call: "Call" })[k] ?? "";
 export const kindIcon: Record<string, string> = { image: "image", video: "video", audio: "mic", file: "file", location: "map", contact: "person", poll: "poll", event: "cal", call: "phone" };

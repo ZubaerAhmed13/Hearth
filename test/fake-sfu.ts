@@ -1,11 +1,14 @@
 // A tiny stand-in for Cloudflare Realtime that really forwards sound and video, for tests only.
 import http from "node:http"; import crypto from "node:crypto"; import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters } from "werift";
 type S = { pc: RTCPeerConnection; tracks: Map<string, { track: any; recv: any }>; subs: Map<string, () => void> };
+const said: any[] = [];
 const all = new Map<string, S>(), log = { push: 0, pull: 0, close: 0 };
 const codecs = { audio: [new RTCRtpCodecParameters({ mimeType: "audio/opus", clockRate: 48000, channels: 2 })], video: [new RTCRtpCodecParameters({ mimeType: "video/VP8", clockRate: 90000, rtcpFeedback: [{ type: "nack" }, { type: "nack", parameter: "pli" }, { type: "goog-remb" }] })] };
 http.createServer(async (q, s) => {
   const send = (b: any, c = 200) => { s.writeHead(c, { "content-type": "application/json" }); s.end(JSON.stringify(b)); };
   if (q.url === "/log") return send({ ...log, sessions: all.size });
+  if (q.url === "/ai") { let t = ""; for await (const c of q) t += c; const b = JSON.parse(t), w = Buffer.from(b.audio, "base64"); said.push({ bytes: w.length, head: w.toString("latin1", 0, 4), rate: w.readUInt32LE(24), lang: b.language ?? "" }); return send({ text: ` Caption number ${said.length}.` }); }
+  if (q.url === "/said") return send(said);
   if (q.headers.authorization !== "Bearer testsecret") return send({ errorCode: "auth" }, 401);
   let raw = ""; for await (const c of q) raw += c; const b = raw ? JSON.parse(raw) : {}, m = /^\/apps\/testapp\/sessions\/([^/]+)(?:\/(.+))?$/.exec(q.url!)!;
   try {
