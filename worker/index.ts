@@ -248,7 +248,7 @@ const fine = new Map<string, number>();
 async function mayOpen(m: Member, t: string, fid: string, env: Env): Promise<boolean> {
   const k = `${m.id}|${fid}`; if ((fine.get(k) ?? 0) > Date.now()) return true;
   const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/file_ok`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ p_id: fid }) });
-  const ok = r.ok ? (await r.json()) === true : r.status === 404; // 404: the database doesn't have the question yet
+  const ok = r.ok && (await r.json()) === true;
   if (ok) { if (fine.size > 5000) fine.clear(); fine.set(k, Date.now() + 300_000); }
   return ok;
 }

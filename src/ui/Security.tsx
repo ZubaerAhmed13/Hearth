@@ -5,7 +5,7 @@ import { ApiError, deviceName, gate, rpc, supa, words } from "../lib/api";
 import { Confirm, Icon, Sheet, copy, when } from "./bits";
 
 // ------------------------------------------------------------------- codes
-const fail = (e: any) => new ApiError(!e?.status || e.status >= 500 ? "offline" : e.status === 429 ? "slow_down" : "wrong_code");
+const fail = (e: any) => new ApiError(/not_enabled/.test(e?.code ?? "") ? "two_off" : /insufficient_aal/.test(e?.code ?? "") ? "need_code_now" : !e?.status || e.status >= 500 ? "offline" : e.status === 429 ? "slow_down" : "wrong_code");
 /** Checks the six numbers. Afterwards this sign-in counts as confirmed for 30 minutes of managing. */
 export async function checkCode(code: string) {
   const l = await supa.auth.mfa.listFactors(); if (l.error) throw fail(l.error);

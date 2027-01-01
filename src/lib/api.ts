@@ -41,6 +41,7 @@ const WORDS: Record<string, string> = {
   no_such_person: "This person is not available.",
   need_code_now: "Enter your code again to continue.",
   need_setup: "Set up two-step verification first.",
+  two_off: "Two-step verification is switched off in your Supabase project. Turn on TOTP under Authentication, Multi-Factor, then try again.",
   wrong_code: "That code is not right.",
   pick_circle: "Choose a circle first.",
   name_taken: "That name is already used.",
