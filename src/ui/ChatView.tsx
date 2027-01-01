@@ -1,14 +1,24 @@
 import { type ClipboardEvent, type DragEvent, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Chat, type Msg, type Pending, type Reply, edit, forward, get, guard, loadMore, loadUntil, markRead, nameOf, openChat, other, photo, react, remove, sayTyping, sendFile, sendText, title, toast, useStore } from "../lib/store";
+import { type Chat, type Msg, type Pending, type Reply, edit, forward, get, guard, loadMore, isSelf, loadUntil, markRead, nameOf, openChat, other, photo, react, remove, sayTyping, sendFile, sendText, startCall, title, toast, useStore } from "../lib/store";
 import { type Prepared, CHAT_MAX, LINK_MAX, Recorder, clock, fileUrl, prepare, size } from "../lib/files";
 import { rpc } from "../lib/api";
-import { Bubble, kindWord, preview, readOf, sysText, tickOf } from "./Bubble";
+import { Bubble, kindWord, preview, quoteText, readOf, sysText, tickOf } from "./Bubble";
+import { NewEvent, NewPoll, PickContact, PickPlace } from "./Cards";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, day, hhmm, tint, when } from "./bits";
 import { ChatInfo } from "./Info";
 import { newMeeting } from "./Settings";
 
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 const EMOJI = "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 😘 😋 😜 🤪 🤗 🤭 🤫 🤔 😐 😏 🙄 😬 😌 😔 😴 🤒 🤧 🥳 😎 🤓 😕 😮 😳 🥺 😢 😭 😱 😤 😡 🤯 💩 👻 🤖 👍 👎 👌 ✌️ 🤞 🤝 👏 🙌 🙏 💪 👋 🤲 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 ✨ ⭐ 🔥 🎉 🎂 🎁 🎈 ☕ 🍵 🍕 🍔 🍜 🍛 🍎 🍰 ⚽ 🏀 🎮 🎵 📷 ✈️ 🚗 🚲 🏠 🏔️ 🌧️ ☀️ 🌙 🌸 🐱 🐶 ✅ ❌ ❓ ❗ 💯 ⏰ 📍 💡".split(" ");
+
+/** Your own picture behind the chats, kept on this device only. */
+const wall = { get: () => { try { return localStorage.getItem("wall") || ""; } catch { return ""; } }, set: (v: string) => { try { v ? localStorage.setItem("wall", v) : localStorage.removeItem("wall"); return true; } catch { return false; } } };
+async function shrink(f: File) { const b = await createImageBitmap(f, { imageOrientation: "from-image" }), k = Math.min(1, 1500 / Math.max(b.width, b.height)), c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext("2d")!.drawImage(b, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.75); }
+function Wallpaper({ now, onPick, onClose }: { now: string; onPick: (v: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const go = async (f?: File) => { if (!f) return; const v = await shrink(f).catch(() => ""); if (!v) return toast("This picture can't be used. Try another one."); if (!wall.set(v)) toast("This picture is too large to keep. It is used until you close Hearth."); onPick(v); onClose(); };
+  return <Sheet title="Wallpaper" onClose={onClose}>{now && <img className="wallnow" src={now} alt="Your wallpaper" />}<p className="hint">Shown behind all your chats, only on this device.</p><button className="btn" onClick={() => ref.current!.click()}>{now ? "Choose another picture" : "Choose a picture"}</button>{now && <button className="btn ghost" onClick={() => { wall.set(""); onPick(""); onClose(); }}>Remove wallpaper</button>}<input ref={ref} type="file" accept="image/*" hidden onChange={(e) => { go(e.target.files?.[0]); e.target.value = ""; }} /></Sheet>;
+}
 
 function usePresence(c: Chat) {
   const [p, setP] = useState<Record<string, number>>({});
@@ -26,13 +36,13 @@ function Status({ c }: { c: Chat }) {
 }
 
 export function ChatView({ id }: { id: string }) {
-  const c = useStore((s) => s.chats[id]), list = useStore((s) => s.msgs[id]), pendAll = useStore((s) => s.pending), end = useStore((s) => s.end[id]), members = useStore((s) => s.members);
+  const c = useStore((s) => s.chats[id]), list = useStore((s) => s.msgs[id]), pendAll = useStore((s) => s.pending), end = useStore((s) => s.end[id]), members = useStore((s) => s.members), ready = useStore((s) => s.ready);
   const pend = useMemo(() => pendAll.filter((p) => p.chat === id), [pendAll, id]);
   const box = useRef<HTMLDivElement>(null), stick = useRef(true), keep = useRef<{ h: number; t: number; first: number } | null>(null);
   const [down, setDown] = useState(false), [menu, setMenu] = useState<{ m: Msg; x: number; y: number } | null>(null), [reply, setReply] = useState<Reply | null>(null), [editing, setEditing] = useState<Msg | null>(null);
   const [flash, setFlash] = useState(0), [info, setInfo] = useState(false), [fwd, setFwd] = useState<Msg | null>(null), [del, setDel] = useState<Msg | null>(null), [seen, setSeen] = useState<Msg | null>(null), [view, setView] = useState<Msg | null>(null), [find, setFind] = useState(false), [meet, setMeet] = useState(false), [drop, setDrop] = useState<File[] | null>(null), [over, setOver] = useState(false);
   const [newFrom] = useState(() => { const s = get().chats[id]; return s?.unread ? readOf(s) : Infinity; });
-  const placed = useRef(false);
+  const placed = useRef(false), [dots, setDots] = useState(false), [paper, setPaper] = useState(false), [back, setBack] = useState(wall.get), alone = c?.kind === "direct" && !isSelf(c) && !other(c);
 
   const bottom = useCallback((smooth = false) => { const b = box.current; if (b) b.scrollTo({ top: b.scrollHeight, behavior: smooth ? "smooth" : "instant" as ScrollBehavior }); }, []);
   const lastKey = pend.length ? pend[pend.length - 1].cid : list?.length ? list[list.length - 1].cid : "";
@@ -59,7 +69,7 @@ export function ChatView({ id }: { id: string }) {
     requestAnimationFrame(() => { document.getElementById(`m${mid}`)?.scrollIntoView({ block: "center" }); stick.current = false; setFlash(mid); setTimeout(() => setFlash(0), 1600); });
   }, [id]);
   const onMenu = useCallback((m: Msg, x: number, y: number) => { if (!m.deleted || m.id) setMenu({ m, x, y }); }, []);
-  const startReply = useCallback((m: Msg) => { setEditing(null); setReply({ id: m.id, sender: m.sender, kind: m.kind, body: m.body.slice(0, 160), deleted: false, fname: m.file?.name }); }, []);
+  const startReply = useCallback((m: Msg) => { setEditing(null); setReply({ id: m.id, sender: m.sender, kind: m.kind, body: m.body.slice(0, 160), deleted: false, fname: m.file?.name, dur: m.file?.dur }); }, []);
   const onView = useCallback((m: Msg) => setView(m), []);
   if (!c) return null;
 
@@ -68,12 +78,12 @@ export function ChatView({ id }: { id: string }) {
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
   let newShown = false;
   return (
-    <section className="chat" style={tint(c.kind === "group" ? c.id : other(c)?.id ?? c.id)} aria-label={`Chat with ${title(c)}`} onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }} onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(false); files(e.dataTransfer.files); } }}>
+    <section className={`chat ${back ? "walled" : ""}`} style={{ ...tint(c.kind === "group" ? c.id : other(c)?.id ?? c.id), ...(back ? { backgroundImage: `url(${back})` } : {}) }} aria-label={`Chat with ${title(c)}`} onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }} onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setOver(false); files(e.dataTransfer.files); } }}>
       <header className="bar">
         <IconBtn n="back" label="Back to chats" className="onlyphone" onClick={() => history.state?.chat ? history.back() : openChat(null)} />
         <button className="peer" onClick={() => setInfo(true)}><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={42} group={c.kind === "group"} /><span><b>{title(c)}</b><Status c={c} /></span></button>
-        <IconBtn n="video" label="Start a meeting" onClick={() => setMeet(true)} />
-        <IconBtn n="search" label="Search in this chat" onClick={() => setFind(true)} />
+        {ready && c.members.length > 1 && <><IconBtn n="video" label="Video call" onClick={() => startCall(id, true)} /><IconBtn n="phone" label="Voice call" onClick={() => startCall(id, false)} /></>}
+        <IconBtn n="more" w="bold" label="Chat menu" onClick={() => setDots(true)} />
       </header>
       <div className="msgs" ref={box} onScroll={onScroll} role="log" aria-label="Messages">
         <div className="col">
@@ -96,7 +106,7 @@ export function ChatView({ id }: { id: string }) {
         </div>
       </div>
       {down && <button className="tobottom" onClick={() => { stick.current = true; bottom(true); }} aria-label="Go to newest message"><Icon n="down" />{c.unread > 0 && <span className="badge">{c.unread}</span>}</button>}
-      <Composer key={id} c={c} reply={reply} editing={editing} clear={() => { setReply(null); setEditing(null); }} onFiles={files} />
+      {alone ? <footer className="closed">This account was deleted. You can still read the messages.</footer> : <Composer key={id} c={c} reply={reply} editing={editing} clear={() => { setReply(null); setEditing(null); }} onFiles={files} />}
       {over && <div className="dropzone">Drop files to send them here</div>}
 
       {menu && <Menu {...menu} c={c} close={() => setMenu(null)} act={(a) => {
@@ -104,6 +114,8 @@ export function ChatView({ id }: { id: string }) {
         if (a === "reply") startReply(m); else if (a === "edit") { setReply(null); setEditing(m); } else if (a === "copy") copy(m.body).then((ok) => toast(ok ? "Copied" : "Copying is not allowed here"));
         else if (a === "fwd") setFwd(m); else if (a === "del") setDel(m); else if (a === "info") setSeen(m);
       }} />}
+      {dots && <div className="veil clear" onClick={() => setDots(false)}><div className="menu top" role="menu"><button onClick={() => setInfo(true)}><Icon n="info" s={20} />{c.kind === "group" ? "Group info" : "Contact info"}</button><button onClick={() => setFind(true)}><Icon n="search" s={20} />Search in this chat</button><button onClick={() => guard(rpc("chat_prefs", { p_chat: id, p_muted: !c.muted, p_pinned: c.pinned }))}><Icon n={c.muted ? "bell" : "mute"} s={20} />{c.muted ? "Unmute" : "Mute"}</button><button onClick={() => setPaper(true)}><Icon n="wall" s={20} />Wallpaper</button>{c.members.length > 1 && <button onClick={() => setMeet(true)}><Icon n="link" s={20} />Send a meeting link</button>}</div></div>}
+      {paper && <Wallpaper now={back} onPick={setBack} onClose={() => setPaper(false)} />}
       {meet && <Confirm title="Start a meeting?" text={`A link to join is sent to ${c.kind === "group" ? `everyone in ${title(c)}` : title(c)}.`} yes="Start meeting" calm onClose={() => setMeet(false)} onYes={() => { const w = window.open("", "_blank"); guard(newMeeting(c.kind === "group" ? title(c) : "").then((x) => { sendText(id, `Join my meeting: ${x.url}`, null); if (w) w.location.href = x.url; else location.href = x.url; }, (e) => { w?.close(); throw e; })); }} />}
       {info && <ChatInfo c={c} onClose={() => setInfo(false)} />}
       {fwd && <Forward m={fwd} onClose={() => setFwd(null)} />}
@@ -129,9 +141,9 @@ function Menu({ m, x, y, c, close, act }: { m: Msg; x: number; y: number; c: Cha
         {!m.deleted && <div className={`quick ${all ? "all" : ""}`}>{(all ? EMOJI : QUICK).map((e) => <button key={e} className={mineR === e ? "on" : ""} onClick={() => pick(e)} aria-label={`React with ${e}`}>{e}</button>)}{!all && <button onClick={() => setAll(true)} aria-label="More reactions"><Icon n="plus" s={20} /></button>}</div>}
         {!all && <>
           {!m.deleted && <It a="reply" n="reply" t="Reply" />}
-          {!m.deleted && m.body && <It a="copy" n="copy" t="Copy text" />}
-          {!m.deleted && <It a="fwd" n="fwd" t="Forward" />}
-          {!m.deleted && own && Date.now() - m.at < 3.6e6 && <It a="edit" n="edit" t="Edit" />}
+          {!m.deleted && m.body && m.kind !== "call" && <It a="copy" n="copy" t="Copy text" />}
+          {!m.deleted && m.kind !== "call" && <It a="fwd" n="fwd" t="Forward" />}
+          {!m.deleted && own && ["text", "image", "video", "file", "audio"].includes(m.kind) && Date.now() - m.at < 3.6e6 && <It a="edit" n="edit" t="Edit" />}
           {own && !m.deleted && c.members.length > 1 && <It a="info" n="info" t="Info" />}
           <It a="del" n="trash" t="Delete" red /></>}
       </div>
@@ -189,9 +201,9 @@ function SendFiles({ files, name, onClose, onSend }: { files: File[]; name: stri
 
 const drafts: Record<string, string> = {};
 function Composer({ c, reply, editing, clear, onFiles }: { c: Chat; reply: Reply | null; editing: Msg | null; clear: () => void; onFiles: (f: FileList | null) => void }) {
-  const [t, setT] = useState(drafts[c.id] ?? ""), [emo, setEmo] = useState(false), [att, setAtt] = useState(false), [rec, setRec] = useState<Recorder | null>(null), [, tick] = useState(0);
+  const [t, setT] = useState(drafts[c.id] ?? ""), [emo, setEmo] = useState(false), [att, setAtt] = useState(false), [sheet, setSheet] = useState<"" | "place" | "contact" | "poll" | "event">(""), [rec, setRec] = useState<Recorder | null>(null), [, tick] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null), pic = useRef<HTMLInputElement>(null), any = useRef<HTMLInputElement>(null), cam = useRef<HTMLInputElement>(null), recRef = useRef<Recorder | null>(null);
-  const touch = matchMedia("(pointer: coarse)").matches;
+  const touch = matchMedia("(pointer: coarse)").matches, ready = useStore((s) => s.ready);
   useEffect(() => { if (!touch) ta.current?.focus(); return () => recRef.current?.cancel(); }, []);
   useEffect(() => { if (editing) { setT(editing.body); ta.current?.focus(); } }, [editing]);
   useEffect(() => { if (reply) ta.current?.focus(); }, [reply]);
@@ -216,13 +228,16 @@ function Composer({ c, reply, editing, clear, onFiles }: { c: Chat; reply: Reply
   );
   return (
     <footer className="comp">
-      {(reply || editing) && <div className="ctx"><Icon n={editing ? "edit" : "reply"} s={18} /><span><b>{editing ? "Edit message" : `Reply to ${nameOf(reply!.sender)}`}</b><small>{editing ? editing.body || kindWord(editing.kind) : reply!.body || kindWord(reply!.kind, reply!.fname)}</small></span><IconBtn n="close" label="Cancel" onClick={stop} /></div>}
+      {(reply || editing) && <div className="ctx"><Icon n={editing ? "edit" : "reply"} s={18} /><span><b>{editing ? "Edit message" : `Reply to ${nameOf(reply!.sender)}`}</b><small>{editing ? editing.body || kindWord(editing.kind) : quoteText(reply!)}</small></span><IconBtn n="close" label="Cancel" onClick={stop} /></div>}
       {emo && <div className="emo">{EMOJI.map((e) => <button key={e} onClick={() => put(e)}>{e}</button>)}</div>}
-      {att && <div className="att"><button onClick={() => { setAtt(false); pic.current!.click(); }}><i className="ai a1"><Icon n="image" w="fill" /></i>Photos and videos</button>{touch && <button onClick={() => { setAtt(false); cam.current!.click(); }}><i className="ai a2"><Icon n="camera" w="fill" /></i>Camera</button>}<button onClick={() => { setAtt(false); any.current!.click(); }}><i className="ai a3"><Icon n="file" w="fill" /></i>File, up to 3 GB</button></div>}
-      {!editing && <IconBtn n="plus" label="Attach" className={att ? "on" : ""} onClick={() => { setAtt(!att); setEmo(false); }} />}
+      {!editing && <IconBtn n="smile" label="Emoji" className={emo ? "lit" : ""} onClick={() => { setEmo(!emo); setAtt(false); }} />}
       <div className="inp"><textarea ref={ta} rows={1} value={t} placeholder="Message" aria-label="Message" enterKeyHint={touch ? "enter" : "send"} onPaste={paste} onChange={(e) => { setT(e.target.value); if (e.target.value && !editing) sayTyping(c.id); }}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape") stop(); }} /><IconBtn n="smile" label="Emoji" onClick={() => { setEmo(!emo); setAtt(false); }} /></div>
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } else if (e.key === "Escape") stop(); }} /></div>
+      {!editing && <IconBtn n="clip" label="Attach" className={att ? "lit" : ""} onClick={() => { if (!att) ta.current?.blur(); setAtt(!att); setEmo(false); }} />}
+      {touch && !editing && !t.trim() && <IconBtn n="camera" label="Open camera" onClick={() => cam.current!.click()} />}
       {t.trim() || editing || !Recorder.supported() ? <IconBtn n={editing ? "check" : "send"} label={editing ? "Save" : "Send"} className="solid" onClick={send} disabled={!t.trim()} /> : <IconBtn n="mic" label="Record a voice message" className="solid" onClick={record} />}
+      {att && <div className="att">{([["image", "Gallery", "a3", () => pic.current!.click()], ...(touch ? [["camera", "Camera", "a2", () => cam.current!.click()]] : []), ...(ready ? [["map", "Location", "a4", () => setSheet("place")], ["person", "Contact", "a6", () => setSheet("contact")]] : []), ["file", "Document", "a0", () => any.current!.click()], ...(ready ? [["poll", "Poll", "a1", () => setSheet("poll")], ["cal", "Event", "a5", () => setSheet("event")]] : [])] as [string, string, string, () => void][]).map(([n, l, k, go]) => <button key={l} onClick={() => { setAtt(false); go(); }}><i className={k}><Icon n={n} s={25} w="fill" /></i>{l}</button>)}</div>}
+      {sheet === "place" && <PickPlace chat={c.id} onClose={() => setSheet("")} />}{sheet === "contact" && <PickContact chat={c.id} onClose={() => setSheet("")} />}{sheet === "poll" && <NewPoll chat={c.id} onClose={() => setSheet("")} />}{sheet === "event" && <NewEvent chat={c.id} onClose={() => setSheet("")} />}
       {pickIn(pic, { accept: "image/*,video/*", multiple: true })}{pickIn(any, { multiple: true })}{pickIn(cam, { accept: "image/*", capture: "environment" })}
     </footer>
   );

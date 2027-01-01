@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.."; export PGPASSWORD=pg; pg_isready -q || { pg_ctlcluster 16 main start; sleep 2; }
 [ -f /tmp/hearth.pids ] && for p in $(cat /tmp/hearth.pids); do kill -- -$p 2>/dev/null; done; sleep 2
 su postgres -c "psql -qc 'drop database if exists hearth with (force)' -c 'create database hearth'"
-psql -h localhost -U postgres hearth -q -v ON_ERROR_STOP=1 -f test/stub.sql -f supabase/001_schema.sql
+psql -h localhost -U postgres hearth -q -v ON_ERROR_STOP=1 -f test/stub.sql -f supabase/001_schema.sql $([ -z "$OLD_DB" ] && echo "-f supabase/002_calls_and_more.sql")
 psql -h localhost -U postgres hearth -qc "insert into app.invites(code_hash,kind,max_uses,expires_at) values (app.hash('$(printf 'a%.0s' {1..32})'),'join',1,now()+interval '1 day')"
 VITE_SUPABASE_URL=http://127.0.0.1:9999 npx vite build --outDir dist-test --logLevel error
 sed -i 's#connect-src .self.#& http://127.0.0.1:9999 ws://127.0.0.1:9999 ws://localhost:8787#' dist-test/_headers

@@ -51,6 +51,7 @@ export class Vault extends DurableObject<Env> {
       create table if not exists meter(month text primary key, writes integer not null default 0, reads integer not null default 0);
       create table if not exists meet_meter(month text primary key, bytes integer not null default 0);
       create table if not exists meetings(id text primary key, title text not null, owner text not null, by_name text not null, created integer not null, expires integer not null);`);
+    if (!this.sql.exec("select 1 from pragma_table_info('meetings') where name='call'").toArray().length) this.sql.exec("alter table meetings add column call integer not null default 0");
   }
 
   private month() { return new Date().toISOString().slice(0, 7); }
@@ -153,21 +154,22 @@ export class Vault extends DurableObject<Env> {
     this.sql.exec("insert into meet_meter(month,bytes) values(?,?) on conflict(month) do update set bytes=bytes+excluded.bytes", this.month(), bytes);
     return true;
   }
-  async meetNew(m: Member, title: string): Promise<Res<{ id: string }>> {
+  /** `call` is a call from a chat: it is not listed, and is gone when everyone has left. */
+  async meetNew(m: Member, title: string, call = false): Promise<Res<{ id: string }>> {
     const now = Date.now();
     this.sql.exec("delete from meetings where expires<=?", now);
     if (this.meetUsed() >= this.caps.meet * 0.995) return no("meet_full", 507);
-    if (this.sql.exec<{ c: number }>("select count(*) c from meetings where owner=?", m.id).one().c >= 20) return no("too_many");
-    const x: Meeting = { id: id(16), title: title.replace(/\s+/g, " ").trim().slice(0, 60) || `${m.name}'s meeting`, owner: m.id, by: m.name, created: now, expires: now + 7 * DAY };
+    if (this.sql.exec<{ c: number }>("select count(*) c from meetings where owner=? and call=?", m.id, +call).one().c >= (call ? 60 : 20)) return no(call ? "busy" : "too_many");
+    const x: Meeting = { id: id(16), title: title.replace(/\s+/g, " ").trim().slice(0, 60) || `${m.name}'s meeting`, owner: m.id, by: m.name, created: now, expires: now + (call ? DAY / 2 : 7 * DAY), call };
     await this.env.ROOM.get(this.env.ROOM.idFromName(x.id)).create(x);
-    this.sql.exec("insert into meetings values(?,?,?,?,?,?)", x.id, x.title, x.owner, x.by, x.created, x.expires);
+    this.sql.exec("insert into meetings(id,title,owner,by_name,created,expires,call) values(?,?,?,?,?,?,?)", x.id, x.title, x.owner, x.by, x.created, x.expires, +call);
     return { ok: true, id: x.id };
   }
   meetInfo(mid: string): Res<{ title: string; by: string }> {
     const x = this.sql.exec<{ title: string; by_name: string }>("select title, by_name from meetings where id=? and expires>?", mid, Date.now()).toArray()[0];
     return x ? { ok: true, title: x.title, by: x.by_name } : no("not_found", 404);
   }
-  meetList(m: Member) { return this.sql.exec<{ id: string; title: string; created: number; expires: number }>("select id,title,created,expires from meetings where owner=? and expires>? order by created desc", m.id, Date.now()).toArray(); }
+  meetList(m: Member) { return this.sql.exec<{ id: string; title: string; created: number; expires: number }>("select id,title,created,expires from meetings where owner=? and call=0 and expires>? order by created desc", m.id, Date.now()).toArray(); }
   meetOwned(m: Member, mid: string) { return m.owner || !!this.sql.exec("select 1 from meetings where id=? and owner=?", mid, m.id).toArray().length; }
   meetGone(mid: string) { this.sql.exec("delete from meetings where id=?", mid); }
 
@@ -177,6 +179,20 @@ export class Vault extends DurableObject<Env> {
     if (!(m && (m.owner || m.id === f.owner)) && token !== f.token) return no("not_yours", 403);
     await this.erase(f);
     return { ok: true };
+  }
+  /** Everything a deleted person stored, except files that are still shown in a chat. */
+  async removeOwner(uid: string, keep: string[]) {
+    const stay = new Set(keep);
+    for (const x of this.sql.exec<{ id: string }>("select id from meetings where owner=?", uid).toArray()) { await this.env.ROOM.get(this.env.ROOM.idFromName(x.id)).end("ended"); this.meetGone(x.id); }
+    const all = this.sql.exec<Row>("select * from files where owner=?", uid).toArray().filter((f) => !stay.has(f.id));
+    for (const f of all.filter((f) => f.upload_id)) await this.erase(f);
+    const done = all.filter((f) => !f.upload_id);
+    for (let i = 0; i < done.length; i += 500) {
+      const some = done.slice(i, i + 500);
+      await this.env.FILES.delete(some.map((f) => this.key(f)));
+      for (const f of some) { this.sql.exec("delete from parts where id=?", f.id); this.sql.exec("delete from files where id=?", f.id); }
+    }
+    return { ok: true as const, removed: all.length };
   }
   /** Storage first, then the record: if storage fails, the space stays counted. */
   private async erase(f: Row) {
@@ -245,8 +261,16 @@ export default {
         const m = await member(req, env);
         if (!m) return json({ error: "not_signed_in" }, 401);
         if (!p[2] && req.method === "GET") return json(await vault.meetList(m));
-        if (!p[2] && req.method === "POST") return reply(await vault.meetNew(m, String(((await req.json()) as any).title ?? "")));
+        if (!p[2] && req.method === "POST") { const b = (await req.json()) as any; return reply(await vault.meetNew(m, String(b.title ?? ""), b.call === true)); }
         if (p[2] && req.method === "DELETE") { if (!(await vault.meetOwned(m, p[2]))) return json({ error: "not_yours" }, 403); await env.ROOM.get(env.ROOM.idFromName(p[2])).end("ended"); await vault.meetGone(p[2]); return json({ ok: true }); }
+      }
+      if (p[1] === "members" && p[2] && req.method === "DELETE") {
+        const m = await member(req, env);
+        if (!m?.owner || m.id === p[2]) return json({ error: "not_yours" }, 403);
+        const b = (await req.json()) as any;
+        if (!Array.isArray(b.keep)) return json({ error: "bad_request" }, 400);
+        for (const [t, x] of seen) if (x.m.id === p[2]) seen.delete(t);
+        return json(await vault.removeOwner(p[2], b.keep.map(String)));
       }
       if (p[1] === "files") {
         if (!p[2] && req.method === "POST") {

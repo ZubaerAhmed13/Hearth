@@ -1,0 +1,86 @@
+// A call that starts in a chat: it rings, connects, and can be made small while you keep chatting.
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CallInfo, callDo, callMsg, closeCall, get, hang, other, photo, realName, shrinkCall, title, toast, useStore } from "../lib/store";
+import { filesApi, gate, rpc, words } from "../lib/api";
+import { Avatar, Icon } from "../ui/bits";
+import { AUDIO, Call, VIDEO } from "./call";
+import { tone } from "./voice";
+import { Room, Timer, token, useDark } from "./Meet";
+
+const WAIT = 45_000;
+export default function CallScreen() {
+  const c = useStore((s) => s.call)!, chat = useStore((s) => s.chats[c.chat]), small = useStore((s) => s.small), me = useStore((s) => s.members[s.me]);
+  const [call, setCall] = useState<Call | null>(null), [over, setOver] = useState(""), done = useRef(false), cur = useRef<Call | null>(null), room = useRef(""), had = useRef(false), media = useRef<MediaStream | null>(null);
+  const [name] = useState(() => (chat ? title(chat) : "Call")), info = c.msg?.file as unknown as CallInfo | undefined, direct = chat?.kind !== "group";
+  useDark(!small);
+
+  /** Shows the last word for a moment, then goes back to the chat. */
+  const finish = (say: string) => {
+    if (done.current) return; done.current = true; hang.up = null;
+    cur.current?.leave(); media.current?.getTracks().forEach((t) => t.stop()); setOver(say || "Call ended"); setTimeout(() => closeCall(c.key), say ? 1700 : 500);
+  };
+  const end = async () => {
+    const m = get().call?.msg, v = cur.current?.view, state = (m?.file as unknown as CallInfo)?.state;
+    if (m && (direct || state === "ringing" || !v || v.people.length < 2)) { if (direct && v && v.people.length > 1) cur.current?.do("end"); callDo("call_end", m.id).then((x) => { if (c.out && (x.file as unknown as CallInfo).state === "missed") gate("push", { id: x.id }).catch(() => {}); }).catch(() => {}); }
+    finish("");
+  };
+  hang.up = done.current ? null : end;
+
+  useEffect(() => {
+    let on = true;
+    (async () => {
+      const md = navigator.mediaDevices, ask = (v: boolean) => md?.getUserMedia({ audio: AUDIO(), ...(v ? { video: VIDEO() } : {}) }).catch(() => null);
+      let s = (await ask(c.video)) ?? null; if (!s && c.video) { s = (await ask(false)) ?? null; if (s) toast("Your camera is blocked or missing. The call goes on with sound."); }
+      if (!on || done.current) return s?.getTracks().forEach((t) => t.stop());
+      if (!s) { toast("Hearth needs the microphone for calls. Allow it in your browser settings."); if (c.out) return finish("No microphone"); }
+      media.current = s;
+      try {
+        let m = c.msg;
+        if (!m) {
+          const made = await filesApi<{ id: string }>("meet", { method: "POST", body: { title: direct ? me.name : name, call: true } });
+          for (let i = 0; ; i++) {
+            m = await rpc("call_start", { p_chat: c.chat, p_client: crypto.randomUUID(), p_room: made.id, p_video: c.video });
+            const f = m!.file as unknown as CallInfo; if (f.room === made.id) { gate("push", { id: m!.id }).catch(() => {}); break; }
+            // Somebody is already calling here: join them, unless that call is a leftover.
+            if (i < 2 && !(await filesApi(`meet/${f.room}`, {}, false).then(() => true, () => false))) { await callDo("call_end", m!.id); continue; }
+            filesApi(`meet/${made.id}`, { method: "DELETE" }).catch(() => {}); m = await callDo("call_answer", m!.id); break;
+          }
+        } else m = await callDo("call_answer", m.id);
+        if (done.current) { callDo("call_end", m!.id).catch(() => {}); return; }
+        callMsg(m!); room.current = (m!.file as unknown as CallInfo).room;
+        const x = new Call(room.current, me.name, token, s, true, c.video); cur.current = x; setCall(x);
+      } catch (e) { toast(words(e)); finish("Call failed"); }
+    })();
+    return () => { on = false; };
+  }, []);
+
+  const state = info?.state ?? "ringing", v = useSyncExternalStore(call?.subscribe ?? none, call?.get ?? nothing), n = v?.people.length ?? 0;
+  const here = state === "ringing" && c.out && !over;
+  useEffect(() => { if (here && call) return tone("out"); }, [here, !!call]);
+  useEffect(() => { if (!here) return; const t = setTimeout(() => { const m = get().call?.msg; if (m) callDo("call_end", m.id).then((x) => { const st = (x.file as unknown as CallInfo).state; if (st === "missed") { gate("push", { id: m.id }).catch(() => {}); finish("No answer"); } }).catch(() => finish("No answer")); else finish("No answer"); }, WAIT); return () => clearTimeout(t); }, [here]);
+  useEffect(() => { if (state === "declined") finish(direct ? "Can't talk right now" : "Nobody joined"); else if (state === "missed") finish("No answer"); else if (state === "ended") finish(""); }, [state]);
+  useEffect(() => { if (v?.step !== "ended" || done.current) return; if (v.why === "ended" || v.why === "gone") { const m = get().call?.msg; if (m) callDo("call_end", m.id).catch(() => {}); } finish({ limit: "This month's free call time is used up", lost: "The connection was lost", full: "The call is full", moved: "You joined on another device", removed: "You were removed" }[v.why] ?? ""); }, [v?.step]);
+  // In a call of two, someone whose phone died does not keep the other person waiting.
+  useEffect(() => { if (n > 1) { had.current = true; return; } if (!had.current || !direct || n !== 1) return; const t = setTimeout(end, 25_000); return () => clearTimeout(t); }, [n]);
+
+  const face = chat ? <Avatar id={direct ? other(chat)?.id ?? chat.id : chat.id} name={name} src={photo(chat)} size={132} group={!direct} /> : null;
+  const status = over || (state === "live" || had.current ? (had.current && n < 2 ? (direct ? "Reconnecting…" : "Everyone else has left") : "Connecting…") : c.out ? (call ? "Ringing…" : "Calling…") : "Connecting…");
+  const leave = () => void end();
+  return <>
+    <div className={`callover ${small ? "min" : ""}`} role="dialog" aria-label={`Call with ${name}`}>
+      {call && !over ? <Room call={call} id={room.current} me={me} again={none as any} chat={{ title: name, face, status, shrink: () => shrinkCall(true), leave }} />
+        : <div className="meet inchat"><header className="mh" /><div className="stagearea"><div className="ringing"><div className="who2">{face}<h1>{name}</h1><p role="status">{status}</p></div></div></div><footer className="mc">{!over && <div className="dock"><button className="cb leave" onClick={leave} aria-label="Hang up"><Icon n="hang" w="fill" /></button></div>}</footer></div>}
+    </div>
+    {small && <button className="callpill" onClick={() => shrinkCall(false)}><Icon n={c.video ? "video" : "phone"} w="fill" s={19} /><b>{name}</b><span>{v?.since && n > 1 ? <Timer since={v.since} /> : status}</span><em>Return to call</em></button>}
+  </>;
+}
+const none = () => () => {}, nothing = () => null;
+
+/** Someone is calling. */
+export function Incoming({ take, refuse }: { take: () => void; refuse: () => void }) {
+  const m = useStore((s) => s.ring)!, chat = useStore((s) => s.chats[m.chat]), f = m.file as unknown as CallInfo, busy = useStore((s) => !!s.call);
+  useEffect(() => tone("in"), [m.id]); useDark();
+  const who = realName(m.sender), group = chat?.kind === "group";
+  return <div className="callover in" role="alertdialog" aria-label={`${who} is calling`}><div className="meet inchat"><header className="mh" /><div className="stagearea"><div className="ringing"><div className="who2"><span className="pulse"><Avatar id={m.sender} name={who} src={get().members[m.sender]?.avatar} size={132} /></span><h1>{who}</h1><p>{f.video ? "Video call" : "Voice call"}{group ? ` in ${title(chat)}` : ""}</p></div></div></div>
+    <footer className="mc answer"><button onClick={refuse}><i className="no"><Icon n="hang" s={30} w="fill" /></i>Decline</button><button onClick={take}><i className="yes"><Icon n={f.video ? "video" : "phone"} s={30} w="fill" /></i>{busy ? "End this call and answer" : "Accept"}</button></footer></div></div>;
+}

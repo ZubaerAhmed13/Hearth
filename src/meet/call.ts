@@ -1,3 +1,4 @@
+import { AUDIO, type Clean, clean, noiseOff, plain } from "./voice";
 // One meeting, seen from this browser. Sound and video go up on one connection and come
 // down on another, so changing one never disturbs the other.
 export type Kind = "a" | "v" | "s";
@@ -6,7 +7,7 @@ export type Line = { id: string; name: string; text: string; at: number };
 export type View = {
   step: "joining" | "waiting" | "in" | "ended"; why: string; title: string; host: boolean; me: string; mod: boolean; open: boolean; online: boolean; stuck: boolean;
   people: Person[]; knock: { id: string; name: string }[]; chat: Line[]; media: Record<string, MediaStream>;
-  mic: boolean; cam: boolean; sharing: boolean; hand: boolean; camStream: MediaStream | null; screenStream: MediaStream | null;
+  mic: boolean; cam: boolean; sharing: boolean; hand: boolean; since: number; noise: boolean; camStream: MediaStream | null; screenStream: MediaStream | null;
 };
 
 /** Video gets smaller as more people join, so 15 people still work on a phone. Same steps as worker/room.ts. */
@@ -24,14 +25,15 @@ export class Call {
   private have = new Map<string, string>(); // "person:kind" to its place on the connection
   private hidden = new Set<string>(); private failed = new Map<string, number>();
   private gen = 0; private over = false; private retry = 0; private timers: number[] = [];
-  private audio: MediaStreamTrack | null; private video: MediaStreamTrack | null; private screen: MediaStreamTrack | null = null;
+  /** What the microphone gives, and what is sent: the same voice without the noise. */
+  private raw: MediaStreamTrack | null; private filter: Clean | null = null; private audio: MediaStreamTrack | null; private video: MediaStreamTrack | null; private screen: MediaStreamTrack | null = null;
   private ear: AudioContext | null = null; private upQ: Promise<unknown> = Promise.resolve(); private downQ: Promise<unknown> = Promise.resolve();
 
   constructor(private id: string, private name: string, private token: () => Promise<string | null>, stream: MediaStream | null, mic: boolean, cam: boolean) {
-    this.audio = stream?.getAudioTracks()[0] ?? null; this.video = stream?.getVideoTracks()[0] ?? null;
+    this.raw = this.audio = stream?.getAudioTracks()[0] ?? null; this.video = stream?.getVideoTracks()[0] ?? null;
     if (this.audio) this.audio.enabled = mic;
-    this.view = { step: "joining", why: "", title: "", host: true, me: "", mod: false, open: false, online: true, stuck: false, people: [], knock: [], chat: [], media: {}, mic: mic && !!this.audio, cam: cam && !!this.video, sharing: false, hand: false, camStream: this.video ? new MediaStream([this.video]) : null, screenStream: null };
-    this.listen(); this.connect();
+    this.view = { step: "joining", why: "", title: "", host: true, me: "", mod: false, open: false, online: true, stuck: false, people: [], knock: [], chat: [], media: {}, mic: mic && !!this.audio, cam: cam && !!this.video, sharing: false, hand: false, since: 0, noise: !noiseOff.get(), camStream: this.video ? new MediaStream([this.video]) : null, screenStream: null };
+    this.listen(); this.tidy(); this.connect();
     this.timers.push(window.setInterval(() => this.stats(), 25_000), window.setInterval(() => { if (this.ws?.readyState === 1) this.ws.send("ping"); }, 20_000), window.setInterval(() => this.plan(), 4000));
   }
   subscribe = (f: () => void) => { this.subs.add(f); return () => this.subs.delete(f); };
@@ -75,7 +77,7 @@ export class Call {
       case "wait": this.retry = 0; this.set({ step: "waiting", title: m.title, host: m.host, online: true }); break;
       case "full": this.finish("full"); break;
       case "ended": this.finish(m.why); break;
-      case "in": this.retry = 0; this.set({ step: "in", me: m.me, mod: m.mod, title: m.title, open: m.open, people: m.people, online: true }); this.openMedia(); this.tellState(); break;
+      case "in": this.retry = 0; this.set({ step: "in", me: m.me, mod: m.mod, title: m.title, open: m.open, people: m.people, online: true, since: this.view.since || Date.now() }); this.openMedia(); this.tellState(); break;
       case "join": this.set({ people: [...v.people.filter((p) => p.id !== m.p.id), m.p] }); this.fit(); this.plan(); break;
       case "left": this.set({ people: v.people.filter((p) => p.id !== m.id) }); this.fit(); this.plan(); break;
       case "upd": {
@@ -108,12 +110,12 @@ export class Call {
       this.send.v = pc.addTransceiver(this.video && this.view.cam ? this.video : "video", { direction: "sendonly" });
       await this.offer(pc, ["a", "v"], true); await this.connected(pc);
       this.fit(); await this.live();
-    }).catch((e) => { console.warn("publish", e); if (g === this.gen && !this.over && this.ws?.readyState === 1) setTimeout(() => g === this.gen && this.openMedia(), 3000); });
+    }).catch((e) => { if (g !== this.gen) return; console.warn("publish", e); if (g === this.gen && !this.over && this.ws?.readyState === 1) setTimeout(() => g === this.gen && this.openMedia(), 3000); });
   }
   private async offer(pc: RTCPeerConnection, ks: Kind[], fresh: boolean) {
     await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
     const r = await this.ask("push", { sdp: pc.localDescription!.sdp, fresh, tracks: ks.map((k) => ({ k, mid: this.send[k]!.mid })) });
-    await pc.setRemoteDescription({ type: "answer", sdp: r.sdp });
+    await pc.setRemoteDescription({ type: "answer", sdp: voiceFirst(r.sdp) });
   }
   /** Others may only ask for what is really being sent. */
   private async live() { const k: Kind[] = []; if (this.audio) k.push("a"); if (this.video && this.view.cam) k.push("v"); if (this.screen) k.push("s"); await wait(300); if (k.length) await this.ask("live", { k }); }
@@ -122,7 +124,7 @@ export class Call {
     const n = this.view.people.length, [base, scale] = camera(n), talk = !!this.view.people.find((p) => p.id === this.view.me)?.talk;
     const tune = (t: RTCRtpTransceiver | undefined, kbit: number, down: number, fps: number) => { if (!t) return; const p = t.sender.getParameters(); if (!p.encodings?.length) return; Object.assign(p.encodings[0], { maxBitrate: kbit * 1000, scaleResolutionDownBy: down, maxFramerate: fps }); t.sender.setParameters(p).catch(() => {}); };
     tune(this.send.v, talk ? Math.max(500, base) : base, talk ? Math.min(2, scale) : scale, 24); tune(this.send.s, n > 8 ? 900 : 1500, 1, 12);
-    const a = this.send.a, p = a?.sender.getParameters(); if (p?.encodings?.length) { p.encodings[0].maxBitrate = 32_000; a!.sender.setParameters(p).catch(() => {}); }
+    const a = this.send.a, p = a?.sender.getParameters(); if (p?.encodings?.length) { Object.assign(p.encodings[0], { maxBitrate: 40_000, priority: "high", networkPriority: "high" }); a!.sender.setParameters(p).catch(() => {}); }
   }
 
   /** Compares what should be on screen with what is arriving, and asks for the difference. */
@@ -164,10 +166,28 @@ export class Call {
   private tellState() { const v = this.view; this.do("state", { audio: v.mic, video: v.cam, screen: v.sharing, hand: v.hand }); }
   private async capture(c: MediaStreamConstraints) { try { return await navigator.mediaDevices.getUserMedia(c); } catch { this.notice?.(c.video ? "Hearth can't use the camera. Allow it in your browser settings." : "Hearth can't use the microphone. Allow it in your browser settings."); return null; } }
   async setMic(on: boolean) {
-    if (on && !this.audio) { const s = await this.capture({ audio: AUDIO() }); if (!s) return; this.audio = s.getAudioTracks()[0]; await this.send.a?.sender.replaceTrack(this.audio); this.listen(); this.set({ mic: true }); this.tellState(); return void this.live().catch(() => {}); }
-    if (this.audio) this.audio.enabled = on;
-    this.set({ mic: on && !!this.audio }); this.tellState();
+    if (on && !this.raw) return void (await this.openMic(AUDIO(), true));
+    for (const t of [this.raw, this.audio]) if (t) t.enabled = on;
+    this.set({ mic: on && !!this.raw }); this.tellState();
   }
+  private async openMic(c: MediaTrackConstraints, on: boolean) {
+    const s = await this.capture({ audio: c }); if (!s) return;
+    this.filter?.stop(); this.filter = null; this.raw?.stop();
+    const fresh = !this.raw; this.raw = this.audio = s.getAudioTracks()[0]; this.raw.enabled = on;
+    await this.send.a?.sender.replaceTrack(this.audio); this.listen(); this.tidy();
+    this.set({ mic: on }); this.tellState(); if (fresh) this.live().catch(() => {});
+  }
+  /** Swaps in the cleaned voice as soon as it is ready. The call never waits for it. */
+  private async tidy() {
+    const mic = this.raw; if (!mic) return;
+    const back = () => { if (this.raw !== mic || this.over) return; this.filter = null; this.audio = mic; mic.enabled = this.view.mic; this.send.a?.sender.replaceTrack(mic).catch(() => {}); this.listen(); plain(mic); };
+    const f = await clean(mic, back);
+    if (this.raw !== mic || this.over) return f?.stop();
+    if (!f) { if (!noiseOff.get()) plain(mic); return; }
+    this.filter = f; this.audio = f.track; f.track.enabled = this.view.mic;
+    await this.send.a?.sender.replaceTrack(f.track).catch(() => {}); this.listen();
+  }
+  async setNoise(on: boolean) { noiseOff.set(!on); this.set({ noise: on }); if (this.raw) await this.openMic({ ...AUDIO(), deviceId: this.raw.getSettings().deviceId }, this.view.mic); }
   async setCam(on: boolean, extra: MediaTrackConstraints = {}) {
     this.video?.stop(); this.video = null;
     if (on) { const s = await this.capture({ video: VIDEO(extra) }); if (s) this.video = s.getVideoTracks()[0]; }
@@ -178,7 +198,6 @@ export class Call {
   private facing: "user" | "environment" = "user";
   flip() { this.facing = this.facing === "user" ? "environment" : "user"; return this.setCam(true, { facingMode: this.facing }); }
   front = () => this.facing === "user";
-  async setMicDevice(id: string) { const s = await this.capture({ audio: { ...AUDIO(), deviceId: { exact: id } } }); if (!s) return; this.audio?.stop(); this.audio = s.getAudioTracks()[0]; this.audio.enabled = this.view.mic; await this.send.a?.sender.replaceTrack(this.audio); this.listen(); }
   async share() {
     if (this.view.sharing) { this.screen?.stop(); this.screen = null; await this.send.s?.sender.replaceTrack(null).catch(() => {}); this.set({ sharing: false, screenStream: null }); return this.tellState(); }
     const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 12, width: { max: 1920 } } }).catch(() => null); if (!s) return;
@@ -206,11 +225,13 @@ export class Call {
   private finish(why: string) {
     if (this.over) return; this.over = true;
     this.timers.forEach(clearInterval); this.closeMedia(); this.ws?.close(); this.ear?.close().catch(() => {});
-    [this.audio, this.video, this.screen].forEach((t) => t?.stop());
+    this.filter?.stop(); [this.raw, this.audio, this.video, this.screen].forEach((t) => t?.stop());
     if (why !== "left") sessionStorage.removeItem(`meet:${this.id}`);
     this.set({ step: "ended", why, camStream: null, screenStream: null, media: {} });
   }
   leave() { this.finish("left"); }
 }
-export const AUDIO = (): MediaTrackConstraints => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+/** Asks for spare copies of the sound inside the stream, so a weak connection costs a word less often. */
+const voiceFirst = (sdp: string) => { const pt = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp)?.[1]; if (!pt) return sdp; const line = new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`); return line.test(sdp) ? sdp.replace(line, (all, x: string) => (/useinbandfec=1/.test(x) ? all : `a=fmtp:${pt} ${x.replace(/;?useinbandfec=0/, "")};useinbandfec=1`.replace(" ;", " "))) : sdp.replace(new RegExp(`(a=rtpmap:${pt} [^\\r\\n]*)`), `$1\r\na=fmtp:${pt} minptime=10;useinbandfec=1`); };
+export { AUDIO } from "./voice";
 export const VIDEO = (x: MediaTrackConstraints = {}): MediaTrackConstraints => ({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: "user", ...x });

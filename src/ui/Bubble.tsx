@@ -1,17 +1,25 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks } from "../lib/store";
+import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks } from "../lib/store";
 import { type FileInfo, clock, fileUrl, size } from "../lib/files";
 import { Avatar, hhmm, Icon, tint, until } from "./bits";
+import { CallCard, ContactCard, EventCard, PlaceCard, PollCard } from "./Cards";
 
 const LINK = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}$`);
 export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 && MEET.test(x) ? <a key={i} className="mlink" href={x} target="_blank" rel="noopener"><Icon n="video" s={20} />Join meeting</a> : i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
-export const kindWord = (k: string, name?: string) => ({ image: "Photo", video: "Video", audio: "Voice message", file: name || "File" })[k] ?? "";
+export const kindWord = (k: string, name?: string) => ({ image: "Photo", video: "Video", audio: "Voice message", file: name || "File", location: "Location", contact: "Contact", poll: "Poll", event: "Event", call: "Call" })[k] ?? "";
+export const kindIcon: Record<string, string> = { image: "image", video: "video", audio: "mic", file: "file", location: "map", contact: "person", poll: "poll", event: "cal", call: "phone" };
+export const quoteText = (r: { kind: string; body: string; fname?: string; dur?: number | null }) => (r.kind === "audio" ? `Voice message${r.dur ? ` (${clock(r.dur)})` : ""}` : r.body || kindWord(r.kind, r.fname));
+export function callText(m: Pick<Msg, "sender" | "file">) {
+  const f = m.file as unknown as CallInfo | null, own = m.sender === get().me, sort = f?.video ? "Video call" : "Voice call"; if (!f) return [sort, ""];
+  const no = { ringing: own ? "Calling…" : "Ringing…", live: "Going on now", ended: f.dur ? clock(f.dur) : "Ended", missed: own ? "No answer" : "", declined: own ? "Declined" : "You declined" }[f.state];
+  return [f.state === "missed" && !own ? `Missed ${sort.toLowerCase()}` : sort, no];
+}
 export function sysText(m: { body: string; sender: string }) {
   const [k, ...r] = m.body.split(":"), v = r.join(":"), who = nameOf(m.sender);
-  return ({ created: `${who} created the group`, renamed: `${who} named the group “${v}”`, photo: `${who} changed the group photo`, added: `${who} added ${v === get().me ? "you" : nameOf(v)}`, removed: `${who} removed ${v === get().me ? "you" : nameOf(v)}`, left: `${who} left` } as Record<string, string>)[k] ?? "";
+  return ({ created: `${who} created the group`, renamed: `${who} named the group “${v}”`, photo: `${who} changed the group photo`, added: `${who} added ${v === get().me ? "you" : nameOf(v)}`, removed: `${who} removed ${v === get().me ? "you" : nameOf(v)}`, left: `${who} left`, deleted: `${v}’s account was deleted` } as Record<string, string>)[k] ?? "";
 }
-export const preview = (m: Msg | Pending) => ("deleted" in m && m.deleted ? "Message deleted" : m.kind === "system" ? sysText(m as Msg) : m.kind === "text" ? m.body : [kindWord(m.kind, m.file?.name), m.body].filter(Boolean).join(": "));
+export const preview = (m: Msg | Pending) => ("deleted" in m && m.deleted ? "Message deleted" : m.kind === "system" ? sysText(m as Msg) : m.kind === "text" ? m.body : m.kind === "call" ? callText(m as Msg).filter(Boolean).join(", ") : [kindWord(m.kind, m.file?.name), m.body].filter(Boolean).join(": "));
 
 export const Ticks = ({ s }: { s: 0 | 1 | 2 | -1 }) => (
   <svg className={`ticks t${s}`} width="18" height="12" viewBox="0 0 18 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label={["Sending", "Sent", "Delivered", "Read"][s + 1]}>
@@ -20,13 +28,14 @@ export const Ticks = ({ s }: { s: 0 | 1 | 2 | -1 }) => (
 );
 
 let playing: HTMLAudioElement | null = null;
-function Voice({ f, src }: { f: Partial<FileInfo>; src: string }) {
+function Voice({ f, src, who }: { f: Partial<FileInfo>; src: string; who: string }) {
   const a = useRef<HTMLAudioElement>(null), [on, setOn] = useState(false), [at, setAt] = useState(0), [rate, setRate] = useState(1), [bad, setBad] = useState(false);
   const dur = f.dur || 0, wave = f.wave ?? Array(40).fill(20);
   const toggle = () => { const x = a.current!; if (on) return x.pause(); if (playing && playing !== x) playing.pause(); playing = x; x.playbackRate = rate; x.play().catch(() => setBad(true)); };
   const seek = (e: React.PointerEvent<HTMLDivElement>) => { const r = e.currentTarget.getBoundingClientRect(); const t = ((e.clientX - r.left) / r.width) * dur; if (a.current && dur) { a.current.currentTime = t; setAt(t); } };
   return (
     <div className="voice">
+      <span className="vface"><Avatar id={who} name={get().members[who]?.name ?? "?"} src={get().members[who]?.avatar} size={42} /><i><Icon n="mic" s={13} w="fill" /></i></span>
       <audio ref={a} src={src} preload="none" onPlay={() => setOn(true)} onPause={() => setOn(false)} onEnded={() => { setOn(false); setAt(0); }} onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)} onError={() => setBad(true)} />
       <button className="play" onClick={toggle} aria-label={on ? "Pause" : "Play voice message"} disabled={bad}><Icon n={on ? "pause" : "play"} s={20} /></button>
       <div className="wave" onPointerDown={seek} aria-hidden="true">{wave.map((h, i) => <i key={i} className={dur && at / dur > i / wave.length ? "on" : ""} style={{ height: `${Math.max(12, h)}%` }} />)}</div>
@@ -72,12 +81,13 @@ export const Bubble = memo(function Bubble({ m, chat, first, last, flash, onMenu
         onTouchEnd={(e) => { clearTimeout(hold.current); const d = drag.current; drag.current = null; slide(0); if (d?.on) { e.preventDefault(); if (d.dx > 55 && msg) onReply(msg); } }} onTouchCancel={() => { clearTimeout(hold.current); drag.current = null; slide(0); }}>
         {chat.kind === "group" && !own && first && <div className="who" style={tint(msg!.sender)}>{nameOf(msg!.sender)}</div>}
         {!dead && m.fwd && <div className="fwd"><Icon n="fwd" s={14} />Forwarded</div>}
-        {!dead && m.reply && <button className="quote" style={tint(m.reply.sender)} onClick={() => onJump(m.reply!.id)}><b>{nameOf(m.reply.sender)}</b><span>{m.reply.deleted ? "Message deleted" : m.reply.body || kindWord(m.reply.kind, m.reply.fname)}</span></button>}
+        {!dead && m.reply && <button className="quote" style={tint(m.reply.sender)} onClick={() => onJump(m.reply!.id)}><b>{nameOf(m.reply.sender)}</b><span>{!m.reply.deleted && kindIcon[m.reply.kind] && <Icon n={kindIcon[m.reply.kind]} s={15} />}{m.reply.deleted ? "Message deleted" : quoteText(m.reply)}</span></button>}
         {dead ? <span className="txt">{own ? "You deleted this message" : "This message was deleted"}</span> : <>
           {(m.kind === "image" || m.kind === "video") && <Media m={m} onView={onView} />}
-          {m.kind === "audio" && <Voice f={m.file!} src={pend ? pend.preview! : fileUrl(m.file as FileInfo)} />}
+          {m.kind === "audio" && <Voice who={pend ? me : msg!.sender} f={m.file!} src={pend ? pend.preview! : fileUrl(m.file as FileInfo)} />}
           {m.kind === "file" && <FileCard f={m.file!} pend={!!pend} />}
-          {m.body && <span className="txt"><Rich t={m.body} /></span>}</>}
+          {m.kind === "call" && <CallCard m={m as Msg} group={chat.kind === "group"} />}{m.kind === "location" && <PlaceCard m={m} />}{m.kind === "contact" && <ContactCard m={m} />}{m.kind === "poll" && <PollCard m={m} />}{m.kind === "event" && <EventCard m={m} />}
+          {m.body && !["contact", "poll", "event"].includes(m.kind) && <span className="txt"><Rich t={m.body} /></span>}</>}
         {pend?.state === "sending" && pend.progress !== undefined && <div className="prog"><progress value={pend.progress} max={1} aria-label="Upload progress" /><span>{Math.round(pend.progress * 100)}%</span><button onClick={() => discard(pend.cid)}>Cancel</button></div>}
         {pend?.state === "failed" && <div className="fail" role="alert">{pend.error}<span><button onClick={() => retry(pend.cid)}>Try again</button><button onClick={() => discard(pend.cid)}>Delete</button></span></div>}
         <span className="meta">{msg?.edited && !dead ? "edited " : ""}{hhmm(m.at)}{own && !dead && <Ticks s={pend ? -1 : (tick as 0 | 1 | 2)} />}</span>

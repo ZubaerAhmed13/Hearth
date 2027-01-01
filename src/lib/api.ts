@@ -30,6 +30,10 @@ const WORDS: Record<string, string> = {
   empty_file: "This file is empty.",
   busy: "The file service is not available right now. Try again later.",
   not_found: "This file is no longer available.",
+  call_over: "This call is already over.",
+  nobody: "There is nobody else in this chat.",
+  bad_card: "Something in there can't be sent. Check it and try again.",
+  gone: "That message is no longer here.",
   not_a_member: "This account no longer has access.",
   slow_down: "Too many messages at once. Wait a few seconds.",
 };

@@ -12,9 +12,9 @@ Deno.serve((req) => handle(req, {
   url: Deno.env.get("SUPABASE_URL")!,
   key: secret(),
   vapidKeys: () => webpush.generateVAPIDKeys(),
-  send: async (sub, body, k) => {
+  send: async (sub, body, k, ttl) => {
     try {
-      const r = await webpush.sendNotification(sub, body, { TTL: 86400, urgency: "high", timeout: 8000,
+      const r = await webpush.sendNotification(sub, body, { TTL: ttl, urgency: "high", timeout: 8000,
         vapidDetails: { subject: "https://github.com/web-push-libs", publicKey: k.publicKey, privateKey: k.privateKey } });
       return r.statusCode;
     } catch (e: any) { return e?.statusCode ?? 0; }

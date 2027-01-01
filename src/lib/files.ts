@@ -143,7 +143,7 @@ export class Recorder {
   levels: number[] = []; started = 0;
   static supported = () => typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   async start(onLevel: () => void) {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     const type = ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
     this.rec = new MediaRecorder(this.stream, { mimeType: type, audioBitsPerSecond: 32000 });
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);

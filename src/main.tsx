@@ -2,7 +2,7 @@ import "@fontsource-variable/onest";
 import "./style.css";
 import { Component, Suspense, type ReactNode, lazy, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Chat, type Msg, get, guard, nameOf, openChat, other, photo, signOut, start, startDirect, title, useStore } from "./lib/store";
+import { type Chat, type Msg, get, guard, nameOf, openChat, refuseCall, shrinkCall, takeCall, other, photo, signOut, start, startDirect, title, useStore } from "./lib/store";
 import { Approve, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
 import { NewChat } from "./ui/Info";
@@ -10,6 +10,7 @@ import { FilesPage, MeetingsPage, SharePage, YouPage, theme } from "./ui/Setting
 import { Ticks, preview, tickOf } from "./ui/Bubble";
 import { Avatar, Icon, IconBtn, colourPeople, when } from "./ui/bits";
 
+const CallScreen = lazy(() => import("./meet/CallScreen")), Incoming = lazy(() => import("./meet/CallScreen").then((m) => ({ default: m.Incoming })));
 const MeetPage = lazy(() => import("./meet/Meet").then((m) => ({ default: m.MeetPage })));
 
 function Row({ c, on }: { c: Chat; on: boolean }) {
@@ -37,6 +38,13 @@ function Faces() {
   return <ul className="faces" aria-label="People">{l.map((m) => <li key={m.id}><button onClick={() => guard(startDirect(m.id))}><Avatar id={m.id} name={m.name} src={m.avatar} size={62} /><span>{m.name}</span></button></li>)}</ul>;
 }
 
+function Calls() {
+  const key = useStore((s) => s.call?.key), ring = useStore((s) => s.ring);
+  useEffect(() => { const t = setTimeout(() => import("./meet/CallScreen").catch(() => {}), 2500); return () => clearTimeout(t); }, []); // ready before the first call
+  useEffect(() => { if (key && !history.state?.call) history.pushState({ chat: 1, call: 1 }, ""); }, [key]);
+  return <Suspense fallback={null}>{key && <CallScreen key={key} />}{ring && <Incoming key={`r${ring.id}`} take={() => takeCall(ring)} refuse={() => refuseCall(ring)} />}</Suspense>;
+}
+
 function Home() {
   const chats = useStore((s) => s.chats), active = useStore((s) => s.active), live = useStore((s) => s.live), me = useStore((s) => s.members[s.me]), pend = useStore((s) => s.pending), alone = useStore((s) => Object.keys(s.members).length < 2);
   const members = useStore((s) => s.members); useMemo(() => colourPeople(Object.keys(members)), [members]);
@@ -50,7 +58,7 @@ function Home() {
   useEffect(() => { document.title = unread ? `(${unread}) Hearth` : "Hearth"; (navigator as any)[unread ? "setAppBadge" : "clearAppBadge"]?.(unread || undefined)?.catch?.(() => {}); }, [unread]);
   // The phone's back button closes the chat instead of the app.
   useEffect(() => { if (active && !history.state?.chat) history.pushState({ chat: 1 }, ""); }, [active]);
-  useEffect(() => { const f = () => openChat(null); addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
+  useEffect(() => { const f = () => { const s = get(); if (s.call && !s.small) shrinkCall(true); else openChat(null); }; addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
   return (
     <div className={`app ${active && tab === "chats" ? "has" : ""} t-${tab}`}>
       <nav className="tabs" aria-label="Main">{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}><span className="ti">{k === "you" ? <Avatar id={me.id} name={me.name} src={me.avatar} size={27} /> : <Icon n={n} s={25} w={tab === k ? "fill" : "regular"} />}{k === "chats" && unread > 0 && <span className="badge">{unread > 99 ? "99+" : unread}</span>}</span><span>{l}</span></button>)}</nav>
@@ -72,6 +80,7 @@ function Home() {
       {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><YouPage /></div>}
       {open === "new" && <NewChat onClose={() => setOpen("")} />}
       {open === "find" && <Find chat={null} onClose={() => setOpen("")} onPick={(m) => { setOpen(""); openChat(m.chat); }} />}
+      <Calls />
     </div>
   );
 }

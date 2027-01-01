@@ -1,7 +1,7 @@
 // Joining by invite, password resets, QR sign-in and push notifications.
 // These are the only things that need the server key, so they live here.
 
-export type Env = { url: string; key: string; send: (sub: any, body: string, vapid: { publicKey: string; privateKey: string }) => Promise<number>; vapidKeys: () => { publicKey: string; privateKey: string } };
+export type Env = { url: string; key: string; send: (sub: any, body: string, vapid: { publicKey: string; privateKey: string }, ttl: number) => Promise<number>; vapidKeys: () => { publicKey: string; privateKey: string } };
 
 export const emailOf = (username: string) => `${username}@hearth.invalid`;
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type", "access-control-allow-methods": "POST, OPTIONS" };
@@ -89,12 +89,14 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         const p = await rpc("svc_push", { p_message: Number(b.id), p_caller: uid });
         if (!p || !p.subs.length) return out({ sent: 0 });
         const keys = await vapid(rpc, env);
-        const label: Record<string, string> = { image: "Photo", video: "Video", audio: "Voice message", file: p.fname || "File" };
-        const text = p.kind === "text" ? p.body : [label[p.kind], p.body].filter(Boolean).join(": ");
-        const body = JSON.stringify({ chat: p.chat, title: p.title, body: p.from ? `${p.from}: ${text}` : text });
+        const call = p.kind === "call", sort = p.video ? "video call" : "voice call";
+        if (call && !["ringing", "missed"].includes(p.state)) return out({ sent: 0 });
+        const label: Record<string, string> = { image: "Photo", video: "Video", audio: "Voice message", file: p.fname || "File", location: "Location", contact: "Contact", poll: "Poll", event: "Event" };
+        const text = call ? (p.state === "ringing" ? `Incoming ${sort}` : `Missed ${sort}`) : p.kind === "text" ? p.body : [label[p.kind], p.body].filter(Boolean).join(": ");
+        const body = JSON.stringify({ chat: p.chat, title: p.title, body: p.from ? `${p.from}: ${text}` : text, ...(call ? { call: p.state } : {}) });
         const gone: string[] = []; let sent = 0;
         await Promise.all(p.subs.map(async (s: any) => {
-          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys).catch(() => 0);
+          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, call && p.state === "ringing" ? 40 : 86400).catch(() => 0);
           if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++;
         }));
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });

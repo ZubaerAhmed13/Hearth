@@ -4,18 +4,29 @@ import { ApiError, filesApi, gate, rpc, supa, words } from "./api";
 import { type FileInfo, type Prepared, type Upload, CHAT_MAX, upload } from "./files";
 
 export type Member = { id: string; username: string; name: string; about: string; avatar: string | null; owner: boolean; disabled: boolean };
-export type Kind = "text" | "image" | "video" | "audio" | "file" | "system";
-export type Reply = { id: number; sender: string; kind: Kind; body: string; deleted: boolean; fname?: string };
-export type Msg = { id: number; chat: string; sender: string; cid: string; kind: Kind; body: string; file: FileInfo | null; reply: Reply | null; fwd: boolean; at: number; edited: boolean; deleted: boolean; rev: number; reactions: { u: string; e: string }[] };
-export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; muted: boolean; pinned: boolean; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
+export type Kind = "text" | "image" | "video" | "audio" | "file" | "system" | "call" | "location" | "contact" | "poll" | "event";
+export type CallInfo = { room: string; video: boolean; state: "ringing" | "live" | "ended" | "missed" | "declined"; in: string[]; no: string[]; t0?: number; dur?: number };
+export type Place = { lat: number; lng: number; near?: number };
+export type Contact = { user?: string; tel?: string[] };
+export type Poll = { opts: string[]; multi?: boolean };
+export type Event_ = { start: number; place?: string; note?: string };
+type Card = Place | Contact | Poll | Event_;
+const CARDS = ["location", "contact", "poll", "event"];
+export type Reply = { id: number; sender: string; kind: Kind; body: string; deleted: boolean; fname?: string; dur?: number | null };
+export type Msg = { id: number; chat: string; sender: string; cid: string; kind: Kind; body: string; file: FileInfo | null; reply: Reply | null; fwd: boolean; at: number; edited: boolean; deleted: boolean; rev: number; reactions: { u: string; e: string }[]; votes?: { u: string; c: number[] }[] };
+export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; self?: boolean; muted: boolean; pinned: boolean; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
 export type Pending = { cid: string; chat: string; kind: Kind; body: string; file: Partial<FileInfo> | null; reply: Reply | null; fwd: boolean; at: number; state: "sending" | "failed"; error?: string; progress?: number; preview?: string };
 
 export type State = {
   phase: "loading" | "out" | "in"; me: string; members: Record<string, Member>; chats: Record<string, Chat>;
   msgs: Record<string, Msg[]>; end: Record<string, boolean>; pending: Pending[]; typing: Record<string, Record<string, { what: string; until: number }>>;
   live: boolean; active: string | null; toast: string | null; vapid: string | null; loadError: string | null;
+  /** The database knows calls, polls, events and deleting accounts. */
+  ready: boolean;
+  /** Someone is calling me, and the call I am in. */
+  ring: Msg | null; call: { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null } | null; small: boolean;
 };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, ring: null, call: null, small: false };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
@@ -27,10 +38,12 @@ export const toast = (t: string) => { clearTimeout(toastT); set({ toast: t }); t
 export const guard = async <T,>(p: Promise<T>): Promise<T | undefined> => { try { return await p; } catch (e) { if ((e as ApiError).code !== "cancelled") toast(words(e)); return undefined; } };
 
 // ------------------------------------------------------------------ helpers
-export const other = (c: Chat) => S.members[(c.members.find((m) => m.u !== S.me) ?? c.members[0])?.u];
-export const title = (c: Chat) => (c.kind === "group" ? c.name || "Group" : c.members.every((m) => m.u === S.me) ? "Notes to yourself" : other(c)?.name || "Former member");
+export const isSelf = (c: Chat) => c.kind === "direct" && (c.self ?? c.members.every((m) => m.u === S.me));
+/** The other person, or nobody when their account was deleted. */
+export const other = (c: Chat): Member | undefined => S.members[(c.members.find((m) => m.u !== S.me) ?? (isSelf(c) ? c.members[0] : undefined))?.u ?? ""];
+export const title = (c: Chat) => (c.kind === "group" ? c.name || "Group" : isSelf(c) ? "Notes to yourself" : other(c)?.name || "Deleted account");
 export const photo = (c: Chat) => (c.kind === "group" ? c.avatar : other(c)?.avatar) ?? null;
-export const nameOf = (u: string) => (u === S.me ? "You" : S.members[u]?.name ?? "Former member");
+export const nameOf = (u: string) => (u === S.me ? "You" : S.members[u]?.name ?? "Deleted account");
 export const mine = (c: Chat) => c.members.find((m) => m.u === S.me);
 /** The real name, also for yourself. Used for the letter in a picture. */
 export const realName = (u: string) => S.members[u]?.name ?? "?";
@@ -39,7 +52,23 @@ export const ticks = (c: Chat, m: Msg) => { const o = c.members.filter((x) => x.
 
 // ------------------------------------------------------------ live messages
 const visible = () => document.visibilityState === "visible";
+/** How far this device's clock is from the server's. */
+let skew = 0;
+export const now = () => Date.now() + skew;
+const RING = 46_000; let ringT = 0;
+/** Starts, updates or stops ringing on this device. */
+function phone(m: Msg) {
+  const f = m.file as unknown as CallInfo | null, mineNow = S.call?.msg?.id === m.id;
+  if (mineNow) set({ call: { ...S.call!, msg: m } });
+  const left = m.at + RING - now(), rings = !m.deleted && !!f && f.state === "ringing" && m.sender !== S.me && !f.in.includes(S.me) && !f.no.includes(S.me) && left > 0 && !mineNow;
+  if (rings) { if (S.ring?.id !== m.id || S.ring.rev < m.rev) set({ ring: m }); clearTimeout(ringT); ringT = window.setTimeout(() => set({ ring: null }), left); }
+  else if (S.ring?.id === m.id) { clearTimeout(ringT); set({ ring: null }); hush(m.chat); }
+}
+/** Takes the "incoming call" notification away. */
+const hush = (chat: string) => navigator.serviceWorker?.getRegistration().then((r) => r?.getNotifications({ tag: `call-${chat}` })).then((l) => l?.forEach((n) => n.close())).catch(() => {});
+
 function apply(m: Msg) {
+  if (m.kind === "call") phone(m);
   const c = S.chats[m.chat], list = S.msgs[m.chat];
   const patch: Partial<State> = {};
   if (list) {
@@ -51,7 +80,7 @@ function apply(m: Msg) {
   }
   if (c) {
     const isNew = !c.last || m.id > c.last.id;
-    const counts = isNew && m.sender !== S.me && m.kind !== "system" && !m.deleted && m.id > (mine(c)?.read ?? 0);
+    const counts = isNew && m.sender !== S.me && m.kind !== "system" && m.kind !== "call" && !m.deleted && m.id > (mine(c)?.read ?? 0);
     if (isNew || m.id === c.last!.id) patch.chats = { ...S.chats, [c.id]: { ...c, last: m, unread: c.unread + (counts ? 1 : 0) } };
   }
   if (m.sender === S.me && S.pending.some((p) => p.cid === m.cid)) { patch.pending = S.pending.filter((p) => p.cid !== m.cid); saveOutbox(patch.pending); }
@@ -77,6 +106,7 @@ function onEvent(ev: string, p: any) {
     case "typing": set({ typing: { ...S.typing, [p.chat]: { ...S.typing[p.chat], [p.u]: { what: p.what, until: Date.now() + 5000 } } } }); setTimeout(sweep, 5100); break;
     case "hide": dropMsg(p.chat, p.id); refreshSoon(); break;
     case "cleared": set({ msgs: { ...S.msgs, [p.chat]: [] }, end: { ...S.end, [p.chat]: true } }); break;
+    case "refresh": set({ msgs: {}, end: {} }); resync().then(() => { if (S.active) return loadMore(S.active, true); }).catch(() => {}); break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
   }
@@ -105,10 +135,11 @@ export function resync(): Promise<void> {
         if (r.more) { const a = S.active; set({ msgs: {}, end: {} }); if (a && chats[a]) await loadMore(a, true); }
         else (r.messages as Msg[]).forEach(apply);
       }
-      rev = b.rev; lastSync = Date.now();
+      rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
       for (const id in chats) { const l = S.chats[id]?.last; if (l && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });
       if (Object.values(chats).some((c) => c.last && c.last.id > (mine(c)?.got ?? 0))) ackSoon();
     } while (again);
   })().finally(() => { syncing = null; });
@@ -197,8 +228,9 @@ export function markRead(id: string) {
 let typedAt = 0;
 export const sayTyping = (chat: string, what = "typing") => { if (Date.now() - typedAt > 3000) { typedAt = Date.now(); rpc("typing", { p_chat: chat, p_what: what }).catch(() => {}); } };
 
+const queued = (k: Kind) => k === "text" || CARDS.includes(k);
 // Text that has not been sent yet survives a reload.
-const saveOutbox = (p: Pending[]) => { try { localStorage.setItem(`outbox:${S.me}`, JSON.stringify(p.filter((x) => x.kind === "text"))); } catch { /* storage is full */ } };
+const saveOutbox = (p: Pending[]) => { try { localStorage.setItem(`outbox:${S.me}`, JSON.stringify(p.filter((x) => queued(x.kind)))); } catch { /* storage is full */ } };
 const loadOutbox = (uid: string) => { try { set({ pending: (JSON.parse(localStorage.getItem(`outbox:${uid}`) || "[]") as Pending[]).map((p) => ({ ...p, state: p.state })) }); } catch { /* nothing saved */ } };
 const patchPending = (cid: string, p: Partial<Pending> | null) => { const n = p ? S.pending.map((x) => (x.cid === cid ? { ...x, ...p } : x)) : S.pending.filter((x) => x.cid !== cid); saveOutbox(n); set({ pending: n }); };
 
@@ -213,7 +245,7 @@ export async function flush() {
   if (flushing) return;
   flushing = true; clearTimeout(flushT);
   try {
-    for (let p; (p = S.pending.find((x) => x.state === "sending" && x.kind === "text")); ) {
+    for (let p; (p = S.pending.find((x) => x.state === "sending" && queued(x.kind))); ) {
       try { await deliver(p); } catch (e) {
         if ((e as ApiError).retry) { flushT = window.setTimeout(flush, 3000); break; }
         patchPending(p.cid, { state: "failed", error: words(e) });
@@ -225,6 +257,12 @@ export function sendText(chat: string, body: string, reply: Reply | null, fwd = 
   const p: Pending = { cid: crypto.randomUUID(), chat, kind: "text", body, file: null, reply, fwd, at: Date.now(), state: "sending" };
   set({ pending: [...S.pending, p] }); saveOutbox(S.pending); flush();
 }
+
+export function sendCard(chat: string, kind: "location" | "contact" | "poll" | "event", body: string, card: Card, reply: Reply | null = null) {
+  const p: Pending = { cid: crypto.randomUUID(), chat, kind, body, file: card as any, reply, fwd: false, at: Date.now(), state: "sending" };
+  set({ pending: [...S.pending, p] }); saveOutbox(S.pending); flush();
+}
+export const vote = async (m: Msg, choice: number[]) => apply(await rpc("vote", { p_id: m.id, p_choice: choice }));
 
 const jobs = new Map<string, { prep: Prepared; up?: Upload; info?: FileInfo }>();
 export function sendFile(chat: string, prep: Prepared, body: string, reply: Reply | null) {
@@ -247,7 +285,7 @@ async function runFile(cid: string) {
     jobs.delete(cid);
   } catch (e) { if ((e as ApiError).code === "cancelled") { jobs.delete(cid); patchPending(cid, null); } else patchPending(cid, { state: "failed", error: words(e) }); }
 }
-export function retry(cid: string) { const p = S.pending.find((x) => x.cid === cid); patchPending(cid, { state: "sending", error: undefined }); if (p?.kind === "text") flush(); else runFile(cid); }
+export function retry(cid: string) { const p = S.pending.find((x) => x.cid === cid); patchPending(cid, { state: "sending", error: undefined }); if (p && queued(p.kind)) flush(); else runFile(cid); }
 export function discard(cid: string) {
   const j = jobs.get(cid);
   if (j?.up && !j.info) j.up.cancel();
@@ -258,6 +296,7 @@ export function discard(cid: string) {
 export async function forward(m: Msg, chats: string[]) {
   for (const c of chats) {
     if (m.kind === "text") sendText(c, m.body, null, true);
+    else if (CARDS.includes(m.kind)) sendCard(c, m.kind as "poll", m.body, m.file as unknown as Poll);
     else await deliver({ cid: crypto.randomUUID(), chat: c, kind: m.kind, body: m.body, file: m.file, reply: null, fwd: true, at: Date.now(), state: "sending" });
   }
 }
@@ -271,6 +310,24 @@ export async function remove(m: Msg, all: boolean) {
 export async function startDirect(u: string) { const c = await rpc<Chat>("start_direct", { p_user: u }); set({ chats: { ...S.chats, [c.id]: c } }); openChat(c.id); }
 export async function createGroup(name: string, users: string[], avatar: string | null) { const c = await rpc<Chat>("create_group", { p_name: name, p_users: users, p_avatar: avatar }); set({ chats: { ...S.chats, [c.id]: c } }); openChat(c.id); }
 export async function saveProfile(name: string, about: string, avatar: string | null) { const m = await rpc<Member>("update_profile", { p_name: name, p_about: about, p_avatar: avatar }); set({ members: { ...S.members, [m.id]: m } }); }
+
+// -------------------------------------------------------------------- calls
+export function startCall(chat: string, video: boolean) { if (S.call) { set({ small: false }); return; } set({ call: { key: Date.now(), chat, video, out: true, msg: null }, small: false }); }
+export function takeCall(m: Msg) { const f = m.file as unknown as CallInfo; clearTimeout(ringT); hush(m.chat); hang.up?.(); set({ ring: null, call: null, small: false }); setTimeout(() => { set({ call: { key: Date.now(), chat: m.chat, video: f.video, out: false, msg: m } }); openChat(m.chat); }, 0); }
+/** How the call on screen is hung up, so that another one can be taken. */
+export const hang: { up: (() => void) | null } = { up: null };
+export function refuseCall(m: Msg) { clearTimeout(ringT); set({ ring: null }); hush(m.chat); rpc<Msg>("call_decline", { p_id: m.id }).then(apply).catch(() => {}); }
+export const callMsg = (m: Msg) => { if (S.call) set({ call: { ...S.call, msg: m } }); apply(m); };
+export const callDo = async (fn: "call_answer" | "call_end", id: number) => { const m = await rpc<Msg>(fn, { p_id: id }); apply(m); return m; };
+export const closeCall = (key: number) => { if (S.call?.key === key) set({ call: null, small: false }); };
+export const shrinkCall = (small: boolean) => set({ small });
+
+/** For the person who manages Hearth. The account goes first, then the files nobody uses any more. */
+export async function deleteAccount(u: string, wipe: boolean) {
+  const r = await rpc<{ keep: string[] }>("delete_member", { p_user: u, p_wipe: wipe });
+  await resync().catch(() => {});
+  await filesApi(`members/${u}`, { method: "DELETE", body: { keep: r.keep } });
+}
 
 export async function enablePush(): Promise<boolean> {
   const reg = await navigator.serviceWorker?.ready;

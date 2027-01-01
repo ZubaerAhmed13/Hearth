@@ -6,12 +6,12 @@ import { type Env, memberByToken, vaultOf } from "./index";
 const MAX_PEOPLE = 15, MAX_WAITING = 30, TICK = 30_000;
 type Kind = "a" | "v" | "s"; // audio, camera video, screen
 type Seat = { pid: string; name: string; uid?: string; avatar?: string | null; in: boolean; audio: boolean; video: boolean; screen: boolean; hand: boolean; talk: boolean; has: Kind[]; push?: string; pull?: string; bytes: number };
-export type Meeting = { id: string; title: string; owner: string; by: string; created: number; expires: number };
+export type Meeting = { id: string; title: string; owner: string; by: string; created: number; expires: number; call?: boolean };
 type Meta = Meeting & { open: boolean; ended: boolean };
 
 /** What one viewer receives per camera, in kbit/s. The website uses the same steps, see src/meet/call.ts. */
 export const camera = (people: number) => (people <= 2 ? 1200 : people <= 4 ? 700 : people <= 6 ? 400 : people <= 9 ? 250 : 150);
-const BOOST = 500, SCREEN = 1500, AUDIO = 48, MARGIN = 1.25;
+const BOOST = 500, SCREEN = 1500, AUDIO = 64, MARGIN = 1.25;
 
 const rid = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
 const seatOf = (ws: WebSocket) => ws.deserializeAttachment() as Seat | null;
@@ -33,7 +33,7 @@ export class Room extends DurableObject<Env> {
   private save(ws: WebSocket, s: Seat, tell = true) { ws.serializeAttachment(s); if (tell && s.in) this.all({ t: "upd", p: show(s) }); }
   private knocks() { const w = this.seats().filter((x) => !x.s.in).map((x) => ({ id: x.s.pid, name: x.s.name })); for (const x of this.inside()) if (x.s.uid) send(x.ws, { t: "knock", list: w }); }
 
-  async create(m: Meeting) { this.ctx.storage.kv.put<Meta>("m", { ...m, open: false, ended: false }); await this.ctx.storage.setAlarm(m.expires); }
+  async create(m: Meeting) { this.ctx.storage.kv.put<Meta>("m", { ...m, open: false, ended: false }); await this.ctx.storage.setAlarm(m.call ? m.created + 120_000 : m.expires); }
   async end(why: string) {
     const m = this.meta(); if (!m) return;
     for (const ws of this.ctx.getWebSockets()) { send(ws, { t: "ended", why }); try { ws.close(4000, why); } catch { /* closed */ } }
@@ -169,6 +169,7 @@ export class Room extends DurableObject<Env> {
     const m = this.meta(); if (!m) return;
     if (Date.now() >= m.expires) return this.end("expired");
     const n = this.inside().length;
+    if (!n && m.call) return this.end("ended"); // a call is over when everybody has left
     if (!n) return void (await this.ctx.storage.setAlarm(m.expires));
     let kbit = 0;
     for (const r of this.sql.exec<{ kind: Kind; c: number }>("select kind, count(*) c from pulls group by kind")) kbit += r.c * (r.kind === "a" ? AUDIO : r.kind === "s" ? SCREEN : camera(n));
