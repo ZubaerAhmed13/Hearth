@@ -133,7 +133,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       // Invitations to games, and a reminder before one that was planned. Works like the one for meetings.
       case "game": {
         const p = await rpc("svc_game_due", { p_id: str(b.id, 40) }); if (!p?.list?.length) return out({ sent: 0 });
-        const keys = await vapid(rpc, env), names: Record<string, string> = { chess: "Chess", checkers: "Checkers", four: "Four in a Row", go: "Go", backgammon: "Backgammon", sea: "Sea Battle", ludo: "Ludo", dominoes: "Dominoes" }, game = names[p.game] ?? "a game";
+        const keys = await vapid(rpc, env), g = String(p.game), game = ({ four: "Four in a Row", sea: "Sea Battle" } as Record<string, string>)[g] ?? g[0].toUpperCase() + g.slice(1);
         const gone: string[] = []; let sent = 0;
         await Promise.all(p.list.map(async (s: any) => {
           const body = JSON.stringify({ title: game, body: s.kind === "soon" ? "Your game starts in a few minutes" : p.at ? `${p.from} wants to play with you later. Open to see when.` : `${p.from} wants to play with you`, game: p.id });
