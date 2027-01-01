@@ -1,0 +1,35 @@
+// Backgammon. Seat 0 travels from point 23 down to 0, seat 1 the other way. 24 is the bar, 25 is off the board.
+import { type Rules, type Rnd, bad, die, pick } from "./types";
+export type Backgammon = { p: number[]; bar: [number, number]; off: [number, number]; t: 0 | 1; /** dice still to play */ d: number[]; roll: number[]; l: { f: number; t: number; s: number }[]; /** somebody had no move: who, and with what */ skip?: { s: number; d: number[] }; n: number };
+export type BackMove = { f: number; t: number };
+export const BAR = 24, OFF = 25;
+type P = Pick<Backgammon, "p" | "bar" | "off">; const sgn = (t: number) => (t === 0 ? 1 : -1);
+const home = (s: P, t: number) => { if (s.bar[t]) return false; for (let i = 0; i < 24; i++) if (s.p[i] * sgn(t) > 0 && (t === 0 ? i > 5 : i < 18)) return false; return true; };
+/** Where a piece lands with one die, or -1. */
+function land(s: P, t: number, f: number, d: number): number {
+  const from = f === BAR ? (t === 0 ? 24 : -1) : f; if (f === BAR ? !s.bar[t] : s.bar[t] || s.p[f] * sgn(t) <= 0) return -1; const to = from - d * sgn(t);
+  if (to >= 0 && to < 24) return s.p[to] * sgn(t) >= -1 ? to : -1; if (!home(s, t)) return -1; const need = t === 0 ? f + 1 : 24 - f; if (d === need) return OFF; if (d < need) return -1;
+  for (let i = need + 1; i <= 6; i++) if (s.p[t === 0 ? i - 1 : 24 - i] * sgn(t) > 0) return -1; return OFF;
+}
+function step<T extends P>(s: T, t: number, f: number, to: number): T { const p = s.p.slice(), bar: [number, number] = [...s.bar], off: [number, number] = [...s.off]; if (f === BAR) bar[t]--; else p[f] -= sgn(t); if (to === OFF) off[t]++; else { if (p[to] * sgn(t) === -1) { p[to] = 0; bar[1 - t]++; } p[to] += sgn(t); } return { ...s, p, bar, off }; }
+const spots = (s: P, t: number) => (s.bar[t] ? [BAR] : Array.from({ length: 24 }, (_, i) => i).filter((i) => s.p[i] * sgn(t) > 0));
+/** How many dice can still be played, at best. */
+function most(s: P, t: number, d: number[], memo = new Map<string, number>()): number { if (!d.length) return 0; const k = s.p.join() + s.bar + s.off + "|" + d; const h = memo.get(k); if (h !== undefined) return h; let top = 0; for (const x of new Set(d)) for (const f of spots(s, t)) { const to = land(s, t, f, x); if (to < 0) continue; const r = d.slice(); r.splice(r.indexOf(x), 1); top = Math.max(top, 1 + most(step(s, t, f, to), t, r, memo)); if (top === d.length) { memo.set(k, top); return top; } } memo.set(k, top); return top; }
+/** Every allowed step with the die it uses. As many dice as possible have to be played, and the higher one if only one fits. */
+function steps(s: Backgammon): (BackMove & { x: number })[] { const n = most(s, s.t, s.d), out: (BackMove & { x: number })[] = []; if (!n) return out; for (const x of new Set(s.d)) for (const f of spots(s, s.t)) { const to = land(s, s.t, f, x); if (to < 0) continue; const r = s.d.slice(); r.splice(r.indexOf(x), 1); if (1 + most(step(s, s.t, f, to), s.t, r) === n) out.push({ f, t: to, x }); } if (n === 1 && s.d.length === 2 && s.d[0] !== s.d[1]) { const hi = Math.max(...out.map((o) => o.x)); return out.filter((o) => o.x === hi); } return out; }
+const roll = (rnd: Rnd) => { const a = die(rnd), b = die(rnd); return a === b ? [a, a, a, a] : [a, b]; };
+function next(s: Backgammon, rnd: Rnd): Backgammon { let t = s.t, skip: Backgammon["skip"]; for (let i = 0; i < 200; i++) { t = (1 - t) as 0 | 1; const d = roll(rnd), q = { ...s, t, d, roll: d, l: i ? [] : s.l, skip, n: s.n + 1 }; if (most(q, t, d)) return q; skip = { s: t, d }; } return s; }
+const pips = (s: P, t: number) => { let n = s.bar[t] * 25; for (let i = 0; i < 24; i++) { const c = s.p[i] * sgn(t); if (c > 0) n += c * (t === 0 ? i + 1 : 24 - i); } return n; };
+export const pipCount = pips;
+function worth(s: P, t: number): number { const g = sgn(t), foe = 1 - t; let v = (pips(s, foe) - pips(s, t)) * 1 + s.bar[foe] * 14 - s.bar[t] * 16 + s.off[t] * 7, run = 0, far = t === 0 ? -1 : 24; for (let i = 0; i < 24; i++) if (s.p[i] * g < 0) far = t === 0 ? i : Math.min(far, i); if (t === 0) { far = -1; for (let i = 0; i < 24; i++) if (s.p[i] * g < 0) { far = i; break; } } else { far = 24; for (let i = 23; i >= 0; i--) if (s.p[i] * g < 0) { far = i; break; } } if (s.bar[foe]) far = t === 0 ? -1 : 24;
+  for (let i = 0; i < 24; i++) { const c = s.p[i] * g, own = t === 0 ? i : 23 - i; if (c >= 2) { run++; v += 3 + (own < 6 ? 6 - Math.abs(own - 4) : own < 9 ? 3 : 0) + run * 1.6; if (c > 4) v -= (c - 4) * 2; } else { run = 0; if (c === 1) { let risk = 0; for (let j = 0; j < 24; j++) if (s.p[j] * g < 0) { const dist = t === 0 ? i - j : j - i; if (dist > 0 && dist < 7) risk += 11 + dist; else if (dist > 6 && dist < 13) risk += 4; } if (s.bar[foe] && own < 6) risk += 11; v -= (Math.min(risk, 30) / 36) * (24 - own) * 0.9 + (risk ? 1.5 : 0); } } }
+  return v; }
+function best(s: Backgammon, t: number, memo: Map<string, number>): number { const l = steps(s); if (!l.length) return worth(s, t); const k = s.p.join() + s.bar + s.off + s.d; const h = memo.get(k); if (h !== undefined) return h; let top = -1e9; for (const m of l) { const d = s.d.slice(); d.splice(d.indexOf(m.x), 1); top = Math.max(top, best({ ...step(s, t, m.f, m.t), d }, t, memo)); } memo.set(k, top); return top; }
+export const backgammon: Rules<Backgammon, BackMove> = {
+  id: "backgammon", min: 2, max: 2,
+  start: (_n, _o, rnd) => { const p = Array(24).fill(0); [[23, 2], [12, 5], [7, 3], [5, 5]].forEach(([i, c]) => { p[i] = c; p[23 - i] = -c; }); let a = 0, b = 0; while (a === b) { a = die(rnd); b = die(rnd); } return { p, bar: [0, 0], off: [0, 0], t: a > b ? 0 : 1, d: [a, b], roll: [a, b], l: [], n: 0 }; },
+  turn: (s) => [s.t], list(s, seat) { if (seat !== s.t) return []; const seen = new Set<string>(); return steps(s).filter((m) => { const k = `${m.f}.${m.t}`; return seen.has(k) ? false : !!seen.add(k); }).map(({ f, t }) => ({ f, t })); },
+  play(s, seat, m, rnd) { const o = seat === s.t && steps(s).filter((x) => x.f === m?.f && x.t === m?.t).sort((a, b) => a.x - b.x)[0]; if (!o) return bad(); const d = s.d.slice(); d.splice(d.indexOf(o.x), 1); const fresh = s.d.length === s.roll.length, n: Backgammon = { ...step(s, seat, m.f, m.t), d, l: [...(fresh ? [] : s.l), { f: m.f, t: m.t, s: seat }], skip: undefined }; return n.off[seat] === 15 || steps(n).length ? n : next(n, rnd); },
+  over: (s) => { const w = s.off.indexOf(15); return w < 0 ? null : { win: [w], why: s.off[1 - w] === 0 ? (s.bar[1 - w] || s.p.some((c, i) => c * sgn(1 - w) > 0 && (w === 0 ? i < 6 : i > 17)) ? "backgammon" : "gammon") : "off" }; },
+  bot(s, seat, level, rnd) { const l = steps(s); if (level === 1 && rnd() < 0.5) { const m = pick(l, rnd); return { f: m.f, t: m.t }; } const memo = new Map<string, number>(); let top = -1e9, tm = l[0]; for (const m of l) { const d = s.d.slice(); d.splice(d.indexOf(m.x), 1); const v = best({ ...step(s, seat, m.f, m.t), d }, seat, memo) + (level === 2 ? rnd() * 9 : 0); if (v > top) { top = v; tm = m; } } return { f: tm.f, t: tm.t }; },
+};

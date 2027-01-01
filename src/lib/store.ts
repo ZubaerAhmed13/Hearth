@@ -36,10 +36,13 @@ export type State = {
   ring: Msg | null; call: Ongoing | null; /** A second call that waits. */ held: Ongoing | null; small: boolean;
   /** The database knows planned meetings and the list of calls. The number goes up when a meeting changed. */
   meets: boolean; meetAt: number; soon: Soon | null;
+  /** The database knows invitations to games. */
+  games: boolean; gameAt: number; gameCall: GameCall | null; /** The game on the screen. */ game: import("../games/Games").Open | null;
 };
 export type Ongoing = { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null };
 export type Soon = { kind: "invite" | "changed" | "cancelled" | "now" | "soon"; room: string; title: string; from: string; next: number | null };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null };
+export type GameCall = { kind: "call" | "soon"; id: string; game: string; from: string; at: number | null };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null, games: false, gameAt: 0, gameCall: null, game: null };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
@@ -142,6 +145,7 @@ function onEvent(ev: string, p: any) {
     case "signin": if (p.session !== S.session) set({ alert: p.agent || "" }); break;
     case "out": if (p.sessions?.includes(S.session)) { toast("You were signed out on this device."); signOut(); } break;
     case "meet": set({ meetAt: S.meetAt + 1, ...(["invite", "changed", "cancelled", "now", "soon"].includes(p.kind) ? { soon: p } : S.soon?.room === p.room && p.kind === "gone" ? { soon: null } : {}) }); break;
+    case "game": set({ gameAt: S.gameAt + 1, gameCall: S.game && "id" in S.game && S.game.id === p.id ? null : p }); break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
   }
@@ -173,7 +177,7 @@ export function resync(): Promise<void> {
       rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
       for (const id in chats) { const l = S.chats[id]?.last; if (l && !(l.exp && l.exp <= now()) && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, meets: b.v >= 5, meetAt: S.meetAt + 1, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, meets: b.v >= 5, games: b.v >= 6, meetAt: S.meetAt + 1, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
       if (b.v >= 3) paint(b.prefs);
       if (b.fresh) gate("signin").catch(() => {});
       if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });
@@ -208,7 +212,7 @@ export async function start() {
   let hid = 0; document.addEventListener("visibilitychange", () => { if (!visible()) hid = window.setTimeout(lock, 20_000); else clearTimeout(hid); });
   // If the live connection is down, keep checking so messages still arrive.
   setInterval(() => { if (S.phase === "in" && !S.live && visible()) { resync().catch(() => {}); flush(); } }, 10_000);
-  navigator.serviceWorker?.addEventListener("message", (e) => e.data?.open && openChat(e.data.open));
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) openChat(e.data.open); else if (/^[A-Za-z0-9_-]{22}$/.test(e.data?.game ?? "")) set({ game: { id: e.data.game } }); });
 }
 /** Messages whose time is over leave the screen at once. The server deletes them as well. */
 function expire() {
@@ -239,7 +243,7 @@ async function enter(uid: string) {
     }
   }
   pass.then(async (ok) => { if (!ok && await filePass()) set({ pass: S.pass + 1 }); });
-  const m = /^#c=([0-9a-f-]{36})$/.exec(location.hash); if (m && S.chats[m[1]]) openChat(m[1]);
+  const m = /^#c=([0-9a-f-]{36})$/.exec(location.hash); if (m && S.chats[m[1]]) openChat(m[1]); const gm = /^#g=([A-Za-z0-9_-]{22})$/.exec(location.hash); if (gm) set({ game: { id: gm[1] } });
   history.replaceState(null, "", location.pathname);
   connect(uid); flush();
 }
@@ -457,5 +461,5 @@ export const lock = () => { if (S.unlocked) set({ unlocked: false }); };
 /** The phone's back button: first what is picked, then the chat, then the folder. */
 export function goBack() {
   if (skip) { skip--; return; }
-  if (S.call && !S.small) shrinkCall(true); else if (S.sel) set({ sel: null }); else if (S.active) openChat(null); else if (S.folder) set({ folder: "" });
+  if (S.call && !S.small) shrinkCall(true); else if (S.game) set({ game: null }); else if (S.sel) set({ sel: null }); else if (S.active) openChat(null); else if (S.folder) set({ folder: "" });
 }

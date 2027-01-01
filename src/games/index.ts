@@ -1,0 +1,4 @@
+import { chess } from "./chess"; import { checkers } from "./checkers"; import { four } from "./four"; import { go } from "./go"; import { backgammon } from "./backgammon"; import { sea } from "./sea"; import { ludo } from "./ludo"; import { dominoes } from "./dominoes";
+import type { Rules } from "./types";
+export const GAMES: Record<string, Rules> = { chess, checkers, four, go, backgammon, sea, ludo, dominoes };
+export type { Level, Opt, Over, Rnd, Rules } from "./types";

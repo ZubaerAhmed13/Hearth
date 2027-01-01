@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks, useStore } from "../lib/store";
+import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, set, ticks, useStore } from "../lib/store";
 import { type FileInfo, clock, fileUrl, size } from "../lib/files";
 import type { LinkInfo } from "../lib/files";
 import { Avatar, hhmm, Icon, tint, until } from "./bits";
@@ -7,7 +7,8 @@ import { CallCard, ContactCard, EventCard, PlaceCard, PollCard } from "./Cards";
 
 const LINK = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 const MEET = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/m/[A-Za-z0-9_-]{16,40}(?:#[0-9a-f]{24})?$`);
-export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 && MEET.test(x) ? <a key={i} className="mlink" href={x} target="_blank" rel="noopener"><Icon n="video" s={20} />Join meeting</a> : i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
+const PLAY = new RegExp(`^${location.origin.replace(/[.]/g, "\\.")}/g/([A-Za-z0-9_-]{22})$`);
+export const Rich = ({ t }: { t: string }) => <>{t.split(LINK).map((x, i) => (i % 2 && MEET.test(x) ? <a key={i} className="mlink" href={x} target="_blank" rel="noopener"><Icon n="video" s={20} />Join meeting</a> : i % 2 && PLAY.test(x) ? <a key={i} className="mlink" href={x} onClick={(e) => { if (get().phase === "in") { e.preventDefault(); set({ game: { id: PLAY.exec(x)![1] } }); } }}><Icon n="game" s={20} />Play with me</a> : i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer">{x}</a> : x))}</>;
 export const kindWord = (k: string, name?: string) => ({ image: "Photo", video: "Video", audio: "Voice message", file: name || "File", location: "Location", contact: "Contact", poll: "Poll", event: "Event", call: "Call" })[k] ?? "";
 export const kindIcon: Record<string, string> = { image: "image", video: "video", audio: "mic", file: "file", location: "map", contact: "person", poll: "poll", event: "cal", call: "phone" };
 export const quoteText = (r: { kind: string; body: string; fname?: string; dur?: number | null }) => (r.kind === "audio" ? `Voice message${r.dur ? ` (${clock(r.dur)})` : ""}` : r.body || kindWord(r.kind, r.fname));

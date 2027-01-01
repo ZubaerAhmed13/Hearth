@@ -130,6 +130,19 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
         return out({ sent });
       }
+      // Invitations to games, and a reminder before one that was planned. Works like the one for meetings.
+      case "game": {
+        const p = await rpc("svc_game_due", { p_id: str(b.id, 40) }); if (!p?.list?.length) return out({ sent: 0 });
+        const keys = await vapid(rpc, env), names: Record<string, string> = { chess: "Chess", checkers: "Checkers", four: "Four in a Row", go: "Go", backgammon: "Backgammon", sea: "Sea Battle", ludo: "Ludo", dominoes: "Dominoes" }, game = names[p.game] ?? "a game";
+        const gone: string[] = []; let sent = 0;
+        await Promise.all(p.list.map(async (s: any) => {
+          const body = JSON.stringify({ title: game, body: s.kind === "soon" ? "Your game starts in a few minutes" : p.at ? `${p.from} wants to play with you later. Open to see when.` : `${p.from} wants to play with you`, game: p.id });
+          const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, s.kind === "soon" ? 900 : 7200).catch(() => 0);
+          if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++;
+        }));
+        if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
+        return out({ sent });
+      }
       // Who is asking, read from the server and not from the request.
       case "signin": {
         const c = await asker(); if (!c) return fail("not_signed_in", 401);

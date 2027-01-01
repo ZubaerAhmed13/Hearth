@@ -3,12 +3,18 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Meeting, type Report, Room, ping, until } from "./room";
 import { type Plan, nextAt } from "../src/meet/when";
+import { type Arcade, arcadeOf } from "./arcade";
+import { type Table, callOut, setup } from "./table";
 export { Room } from "./room";
+export { Arcade } from "./arcade";
+export { Table } from "./table";
 
 export interface Env {
   FILES: R2Bucket;
   VAULT: DurableObjectNamespace<Vault>;
   ROOM: DurableObjectNamespace<Room>;
+  TABLE: DurableObjectNamespace<Table>;
+  ARCADE: DurableObjectNamespace<Arcade>;
   CALLS_APP_ID?: string;
   CALLS_SECRET?: string;
   CALLS_URL?: string; // only for tests
@@ -251,7 +257,7 @@ export class Vault extends DurableObject<Env> {
   }
 }
 
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, x-key", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, x-key, x-pass", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
 const reply = (r: Res<object>) => (r.ok ? json(r) : json({ error: r.error }, r.status));
 
@@ -275,6 +281,34 @@ export async function memberByToken(t: string | undefined, env: Env): Promise<Me
 export type Pass = { id: string; name: string; avatar?: string | null; call: boolean; role: "cohost" | "presenter" | "participant" | null; near: boolean };
 const ask = (fn: string, t: string, args: object, env: Env) => fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify(args) });
 export async function passByToken(t: string, room: string, env: Env): Promise<Pass | null> { const r = await ask("room_pass", t, { p_room: room }, env); if (!r.ok) return null; const p = (await r.json()) as Pass | null; return p?.id ? p : null; }
+
+/** Somebody who plays, and the people they may know. */
+export type Gamer = { id: string; name: string; avatar?: string | null; sees: string[] };
+const gamers = new Map<string, { g: Gamer; until: number }>();
+export async function gamerByToken(t: string, env: Env): Promise<Gamer | null> { const hit = gamers.get(t); if (hit && hit.until > Date.now()) return hit.g; const r = await ask("game_pass", t, {}, env); if (!r.ok) return null; const g = (await r.json()) as Gamer | null; if (!g?.id) return null; if (gamers.size > 300) gamers.clear(); gamers.set(t, { g, until: Date.now() + 30_000 }); return g; }
+
+async function games(req: Request, url: URL, p: string[], env: Env, ctx: ExecutionContext): Promise<Response> {
+  const arcade = arcadeOf(env), table = (i: string) => env.TABLE.get(env.TABLE.idFromName(i)), good = (i?: string) => !!i && /^[A-Za-z0-9_-]{22}$/.test(i);
+  if (good(p[2]) && p[3] === "ws") { if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400); return table(p[2]).fetch(req); }
+  if (good(p[2]) && !p[3] && req.method === "GET") return reply(await table(p[2]).info());
+  if (p[2] === "pass" && p[3] && req.method === "GET") { const x = /^[0-9a-f]{24}$/.test(p[3]) ? await arcade.passOk(p[3]) : null; return x ? json({ by: x.name, until: x.until }) : json({ error: "not_found" }, 404); }
+  const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", me = t ? await gamerByToken(t, env) : null, body = async () => ((await req.json().catch(() => ({}))) ?? {}) as any;
+  const make = async (s: ReturnType<typeof setup>, host: { uid?: string; name: string; avatar?: string | null }) => { const i = id(16); return { id: i, key: await table(i).create(i, s, host) }; };
+  if (!me) { // a guest with a link that somebody gave them
+    const code = req.headers.get("x-pass") ?? "", x = /^[0-9a-f]{24}$/.test(code) ? await arcade.passOk(code) : null; if (!x) return json({ error: "not_signed_in" }, 401);
+    if (!p[2] && req.method === "POST") { const b = await body(), name = String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 40); if (!name) return json({ error: "bad_name" }, 400); return json(await make({ ...setup(b), open: false }, { name })); } return json({ error: "not_signed_in" }, 401);
+  }
+  if (!p[2] && req.method === "GET") return json(await arcade.lobby(me.id, me.sees));
+  if (!p[2] && req.method === "POST") { if ((await arcade.many(me.id)) >= 20) return json({ error: "too_many_tables" }, 400); return json(await make(setup(await body()), { uid: me.id, name: me.name, avatar: me.avatar })); }
+  if (p[2] === "quick" && req.method === "POST") { const b = await body(), s = setup({ ...b, open: true, at: null }), i = await arcade.find(s.game, me.id, me.sees); if (i) return json({ id: i, found: true }); if ((await arcade.many(me.id)) >= 20) return json({ error: "too_many_tables" }, 400); return json(await make(s, { uid: me.id, name: me.name, avatar: me.avatar })); }
+  if (p[2] === "ping" && good(p[3]) && req.method === "POST") { ctx.waitUntil(callOut(p[3], env)); return json({ ok: true }); }
+  if (p[2] === "board" && req.method === "GET") return json(await arcade.board(me.id, me.sees, url.searchParams.get("g") ?? "", Number(url.searchParams.get("d")) || 0));
+  if (p[2] === "player" && p[3] && req.method === "GET") return p[3] === me.id || me.sees.includes(p[3]) ? json(await arcade.player(p[3], p[3] === me.id ? me.sees : [me.id, ...me.sees])) : json({ error: "not_found" }, 404);
+  if (p[2] === "solo" && req.method === "POST") { const b = await body(), s = setup({ game: b.game }), v = Math.max(1, Math.min(3, Number(b.level) | 0)); return json(await arcade.solo(me.id, s.game, v, b.won === true)); }
+  if (p[2] === "pass" && !p[3] && req.method === "POST") return json({ code: await arcade.pass(me.id, me.name) });
+  if (p[2] === "pass" && !p[3] && req.method === "DELETE") { await arcade.passOff(me.id); return json({ ok: true }); }
+  return json({ error: "not_found" }, 404);
+}
 
 /** Reads what the person chose for a meeting. */
 function wish(b: any): Partial<Meeting> {
@@ -355,12 +389,14 @@ export default {
           await ask("meet_cancel", t, { p_room: p[2] }, env); await ping(p[2], env); await room(p[2]).end("ended"); await vault.meetGone(p[2]); return json({ ok: true });
         }
       }
+      if (p[1] === "games") return await games(req, url, p, env, ctx);
       if (p[1] === "members" && p[2] && req.method === "DELETE") {
         const m = await member(req, env);
         if (!m?.owner || m.id === p[2]) return json({ error: "not_yours" }, 403);
         const b = (await req.json()) as any;
         if (!Array.isArray(b.keep)) return json({ error: "bad_request" }, 400);
-        for (const [t, x] of seen) if (x.m.id === p[2]) seen.delete(t);
+        for (const [t, x] of seen) if (x.m.id === p[2]) seen.delete(t); for (const [t, x] of gamers) if (x.g.id === p[2]) gamers.delete(t);
+        for (const i of await arcadeOf(env).gone(p[2])) await env.TABLE.get(env.TABLE.idFromName(i)).close();
         return json(await vault.removeOwner(p[2], b.keep.map(String)));
       }
       if (p[1] === "preview" && req.method === "GET") {
@@ -390,7 +426,7 @@ export default {
       }
       return json({ error: "not_found" }, 404);
     } catch (e: any) {
-      if (e?.code === "bad_time") return json({ error: "bad_time" }, 400);
+      if (["bad_time", "bad_request"].includes(e?.code)) return json({ error: e.code }, 400);
       // If the free daily allowance runs out Cloudflare throws here, so nothing gets through.
       console.error(e);
       return json({ error: "busy" }, 503);

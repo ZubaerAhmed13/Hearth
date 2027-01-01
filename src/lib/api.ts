@@ -47,6 +47,7 @@ const WORDS: Record<string, string> = {
   pick_circle: "Choose a circle first.",
   name_taken: "That name is already used.",
   circle_not_empty: "Move the people in it to another circle first.",
+  too_many_tables: "You have 20 open tables. Finish or close one first.",
   not_owner: "You don't have the right to do this.",
   slow_down: "Too many tries at once. Wait a little and try again.",
 };

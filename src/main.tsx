@@ -2,7 +2,7 @@ import "@fontsource-variable/onest";
 import "./style.css";
 import { Component, Suspense, type ReactNode, lazy, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { goBack, jumpTo, openChat, refuseCall, takeCall, signOut, start, unpick, useStore } from "./lib/store";
+import { goBack, set, jumpTo, openChat, refuseCall, takeCall, signOut, start, unpick, useStore } from "./lib/store";
 import { paint } from "./lib/look";
 import { Approve, CodeDoor, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
@@ -18,7 +18,9 @@ import { Avatar, Icon, colourPeople } from "./ui/bits";
 const CallScreen = lazy(() => import("./meet/CallScreen")), Incoming = lazy(() => import("./meet/CallScreen").then((m) => ({ default: m.Incoming })));
 const MeetPage = lazy(() => import("./meet/Meet").then((m) => ({ default: m.MeetPage })));
 
-const TABS = [["chats", "Chats", "chats"], ["calls", "Calls", "phone"], ["meet", "Meetings", "meet"], ["files", "Files", "folder"], ["you", "You", "person"]] as const;
+const GamesPage = lazy(() => import("./games/Games").then((m) => ({ default: m.GamesPage }))), GameHost = lazy(() => import("./games/Games").then((m) => ({ default: m.GameHost }))), GameCard = lazy(() => import("./games/Games").then((m) => ({ default: m.GameCard }))), TableDoor = lazy(() => import("./games/Games").then((m) => ({ default: m.TableDoor }))), GuestGames = lazy(() => import("./games/Games").then((m) => ({ default: m.GuestGames })));
+
+const TABS = [["chats", "Chats", "chats"], ["calls", "Calls", "phone"], ["meet", "Meetings", "meet"], ["games", "Games", "game"], ["files", "Files", "folder"], ["you", "You", "person"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 function Calls() {
@@ -34,23 +36,26 @@ function Home() {
   const [devices, setDevices] = useState(0), [sheet, setSheet] = useState<"" | "new" | "find">(""), [tab, setTab] = useState<Tab>("chats"), [seen, setSeen] = useState<Tab[]>(["chats"]);
   const go = (t: Tab) => { unpick(); setTab(t); setSeen((s) => (s.includes(t) ? s : [...s, t])); };
   useEffect(() => { if (active) setTab("chats"); }, [active]);
-  const calls = useCalls(tab === "calls");
+  const calls = useCalls(tab === "calls"), game = useStore((s) => s.game), called = useStore((s) => !!s.gameCall);
+  useEffect(() => { if (game && !history.state?.game) history.pushState({ chat: 1, game: 1 }, ""); }, [game]);
   const unread = Object.values(chats).reduce((n, c) => n + (c.muted || c.archived || c.locked ? 0 : c.unread || +!!c.marked), 0), shut = !!active && !!chats[active]?.locked && !!pin && !open;
   useEffect(() => { document.title = unread ? `(${unread}) Hearth` : "Hearth"; (navigator as any)[unread ? "setAppBadge" : "clearAppBadge"]?.(unread || undefined)?.catch?.(() => {}); }, [unread]);
   // The phone's back button closes the chat instead of the app.
   useEffect(() => { if (active && !history.state?.chat) history.pushState({ chat: 1 }, ""); }, [active]);
   useEffect(() => { addEventListener("popstate", goBack); return () => removeEventListener("popstate", goBack); }, []);
   return (
-    <div className={`app ${active && tab === "chats" ? "has" : ""} ${picking ? "picking" : ""} t-${tab}`}>
+    <div className={`app ${active && tab === "chats" ? "has" : ""} ${picking ? "picking" : ""} ${game ? "playing" : ""} t-${tab}`}>
       <nav className="tabs" aria-label="Main">{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}><span className="ti">{k === "you" ? <Avatar id={me.id} name={me.name} src={me.avatar} size={27} /> : <Icon n={n} s={25} w={tab === k ? "fill" : "regular"} />}{k === "chats" && unread > 0 && <span className="badge">{unread > 99 ? "99+" : unread}</span>}{k === "calls" && calls.missed > 0 && <span className="badge">{calls.missed}</span>}</span><span>{l}</span></button>)}</nav>
       <ChatList hidden={tab !== "chats"} onNew={() => setSheet("new")} onFind={() => setSheet("find")} onPeople={() => go("you")} />
       {tab === "chats" && (shut ? <section className="chat blank"><Unlock onBack={() => (history.state?.chat ? history.back() : openChat(null))} /></section> : active ? <ChatView key={active} id={active} /> : <section className="chat blank"><Mark /><h2>{alone ? "Your family's own place to talk" : "Pick a chat"}</h2><p>Private, and only for people you invite.</p></section>)}
       {tab === "calls" && <div className="pw"><CallsPage {...calls} /></div>}
       {seen.includes("meet") && <div className="pw" hidden={tab !== "meet"}><MeetingsPage /></div>}
+      {seen.includes("games") && <div className="pw" hidden={tab !== "games"}><Suspense fallback={null}><GamesPage show={(o) => set({ game: o })} /></Suspense></div>}
       {seen.includes("files") && <div className="pw" hidden={tab !== "files"}><FilesPage /></div>}
       {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><YouPage devices={devices} /></div>}
       {sheet === "new" && <NewChat onClose={() => setSheet("")} />}
       {sheet === "find" && <Find chat={null} onClose={() => setSheet("")} onPick={(m) => { setSheet(""); jumpTo(m); }} />}
+      {game && <div className="gameover"><Suspense fallback={null}><GameHost key={JSON.stringify(game)} open={game} back={() => (history.state?.game ? history.back() : set({ game: null }))} /></Suspense></div>}{called && <Suspense fallback={null}><GameCard show={(o) => { go("games"); set({ game: o }); }} /></Suspense>}
       <Calls /><MeetCard open={() => go("meet")} /><SignInAlert onOpen={() => { go("you"); setDevices((n) => n + 1); }} />
     </div>
   );
@@ -62,6 +67,8 @@ function App() {
   const phase = useStore((s) => s.phase), toastT = useStore((s) => s.toast), err = useStore((s) => s.loadError), [link, setLink] = useState(first === "link" && /^[0-9a-f]{32}$/.test(secret) ? secret : "");
   let page: ReactNode;
   if (first === "m" && second) page = <Suspense fallback={<main className="door" />}><MeetPage id={second} /></Suspense>;
+  else if (first === "g" && second) page = <Suspense fallback={<main className="door" />}><TableDoor id={second} /></Suspense>;
+  else if (first === "play" && /^[0-9a-f]{24}$/.test(secret)) page = <Suspense fallback={<main className="door" />}><GuestGames code={secret} /></Suspense>;
   else if (first === "s" && second) page = <SharePage id={second} />;
   else if (first === "join" && secret) page = <Join code={secret} />;
   else if (phase === "loading") page = <main className="door"><div className="door-in"><Mark /><p className="sub">{err || "Opening your chats…"}</p>{err && <button className="btn ghost" onClick={signOut}>Sign out</button>}</div></main>;
@@ -81,5 +88,5 @@ class Safe extends Component<{ children: ReactNode }, { bad: boolean }> {
 paint();
 const vv = window.visualViewport, fitH = () => vv && document.documentElement.style.setProperty("--h", `${vv.height}px`);
 vv?.addEventListener("resize", fitH); fitH();
-if (first !== "s" && first !== "m") { start(); if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/sw.js"); }
+if (!["s", "m", "g", "play"].includes(first)) { start(); if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/sw.js"); }
 createRoot(document.getElementById("root")!).render(<Safe><App /></Safe>);
