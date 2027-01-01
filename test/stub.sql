@@ -4,7 +4,8 @@ do $$ begin create role authenticated; exception when duplicate_object then null
 do $$ begin create role service_role bypassrls; exception when duplicate_object then null; end $$;
 create schema auth; create schema realtime;
 create table auth.users(id uuid primary key default gen_random_uuid(), email text unique, pw text);
-create table auth.sessions(id uuid primary key default gen_random_uuid(), user_id uuid references auth.users(id) on delete cascade);
+create table auth.sessions(id uuid primary key default gen_random_uuid(), user_id uuid references auth.users(id) on delete cascade, created_at timestamptz default now(), refreshed_at timestamp, user_agent text, ip inet, aal text default 'aal1', code_at timestamptz);
+create table auth.mfa_factors(id uuid primary key default gen_random_uuid(), user_id uuid references auth.users(id) on delete cascade, friendly_name text, status text not null default 'unverified', secret text, created_at timestamptz default now(), unique (user_id, friendly_name));
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.sub',true),'')::uuid $$;
 create table realtime.messages(id bigint); alter table realtime.messages enable row level security;
 create function realtime.topic() returns text language sql stable as $$ select current_setting('realtime.topic',true) $$;

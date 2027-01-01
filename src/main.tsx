@@ -4,12 +4,13 @@ import { Component, Suspense, type ReactNode, lazy, useEffect, useMemo, useState
 import { createRoot } from "react-dom/client";
 import { goBack, jumpTo, openChat, refuseCall, takeCall, signOut, start, unpick, useStore } from "./lib/store";
 import { paint } from "./lib/look";
-import { Approve, Join, Login, Mark } from "./ui/Auth";
+import { Approve, CodeDoor, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
 import { NewChat } from "./ui/Info";
 import { FilesPage, MeetingsPage, SharePage, YouPage } from "./ui/Settings";
 import { ChatList } from "./ui/ChatList";
 import { Unlock } from "./ui/Personal";
+import { SignInAlert } from "./ui/Security";
 import { Avatar, Icon, colourPeople } from "./ui/bits";
 
 const CallScreen = lazy(() => import("./meet/CallScreen")), Incoming = lazy(() => import("./meet/CallScreen").then((m) => ({ default: m.Incoming })));
@@ -28,7 +29,7 @@ function Calls() {
 function Home() {
   const chats = useStore((s) => s.chats), active = useStore((s) => s.active), me = useStore((s) => s.members[s.me]), alone = useStore((s) => Object.keys(s.members).length < 2), picking = useStore((s) => s.sel?.kind === "chat"), open = useStore((s) => s.unlocked), pin = useStore((s) => s.prefs.pin);
   const members = useStore((s) => s.members); useMemo(() => colourPeople(Object.keys(members)), [members]);
-  const [sheet, setSheet] = useState<"" | "new" | "find">(""), [tab, setTab] = useState<Tab>("chats"), [seen, setSeen] = useState<Tab[]>(["chats"]);
+  const [devices, setDevices] = useState(0), [sheet, setSheet] = useState<"" | "new" | "find">(""), [tab, setTab] = useState<Tab>("chats"), [seen, setSeen] = useState<Tab[]>(["chats"]);
   const go = (t: Tab) => { unpick(); setTab(t); setSeen((s) => (s.includes(t) ? s : [...s, t])); };
   useEffect(() => { if (active) setTab("chats"); }, [active]);
   const unread = Object.values(chats).reduce((n, c) => n + (c.muted || c.archived || c.locked ? 0 : c.unread || +!!c.marked), 0), shut = !!active && !!chats[active]?.locked && !!pin && !open;
@@ -43,10 +44,10 @@ function Home() {
       {tab === "chats" && (shut ? <section className="chat blank"><Unlock onBack={() => (history.state?.chat ? history.back() : openChat(null))} /></section> : active ? <ChatView key={active} id={active} /> : <section className="chat blank"><Mark /><h2>{alone ? "Your family's own place to talk" : "Pick a chat"}</h2><p>Private, and only for people you invite.</p></section>)}
       {seen.includes("meet") && <div className="pw" hidden={tab !== "meet"}><MeetingsPage /></div>}
       {seen.includes("files") && <div className="pw" hidden={tab !== "files"}><FilesPage /></div>}
-      {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><YouPage /></div>}
+      {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><YouPage devices={devices} /></div>}
       {sheet === "new" && <NewChat onClose={() => setSheet("")} />}
       {sheet === "find" && <Find chat={null} onClose={() => setSheet("")} onPick={(m) => { setSheet(""); jumpTo(m); }} />}
-      <Calls />
+      <Calls /><SignInAlert onOpen={() => { go("you"); setDevices((n) => n + 1); }} />
     </div>
   );
 }
@@ -61,6 +62,7 @@ function App() {
   else if (first === "join" && secret) page = <Join code={secret} />;
   else if (phase === "loading") page = <main className="door"><div className="door-in"><Mark /><p className="sub">{err || "Opening your chats…"}</p>{err && <button className="btn ghost" onClick={signOut}>Sign out</button>}</div></main>;
   else if (phase === "out") page = <Login />;
+  else if (phase === "code") page = <CodeDoor />;
   else if (link) page = <Approve code={link} onDone={() => { setLink(""); history.replaceState(null, "", "/"); }} />;
   else page = <Home />;
   return <>{page}{toastT && <div className="toast" role="status" popover="manual" key={toastT.t} ref={(e) => { try { e?.showPopover(); } catch { /* older browser */ } }}>{toastT.t}{toastT.act && <button onClick={toastT.go}>{toastT.act}</button>}</div>}</>;

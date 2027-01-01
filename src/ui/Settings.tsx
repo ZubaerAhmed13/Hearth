@@ -1,9 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { deleteAccount, enablePush, get, guard, jumpTo, signOut, toast, useStore } from "../lib/store";
-import { filesApi, rpc, words, type ApiError } from "../lib/api";
+import { enablePush, guard, jumpTo, signOut, toast, useStore } from "../lib/store";
+import { filesApi, words, type ApiError } from "../lib/api";
 import { LINK_MAX, type Upload, fileUrl, size, upload } from "../lib/files";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, tint, until, when } from "./bits";
 import { Profile } from "./Info";
+import { Manage } from "./Manage";
+import { CodeAsk, Devices } from "./Security";
 import { Appearance, Privacy, Sounds, Stars } from "./Personal";
 
 type Stored = { id: string; name: string; size: number; mime: string; created: number; expires: number | null; downloads: number; by: string; mine: boolean };
@@ -15,7 +17,7 @@ const Page = ({ title, sub, children }: { title: string; sub?: string; children:
 const fileKind = (m: string, n: string) => (/^image\//.test(m) ? ["image", "a1"] : /^video\//.test(m) || /\.(mkv|avi|mov|mp4)$/i.test(n) ? ["video", "a2"] : /^audio\//.test(m) ? ["mic", "a4"] : ["file", "a3"]);
 const FileIcon = ({ f }: { f: { mime: string; name: string } }) => { const [n, c] = fileKind(f.mime, f.name); return <i className={`ai ${c}`}><Icon n={n} w="fill" /></i>; };
 
-async function shareText(text: string, url: string) {
+export async function shareText(text: string, url: string) {
   if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ text, url }); return; } catch (e: any) { if (e.name === "AbortError") return; } }
   toast((await copy(url)) ? "Link copied" : "Copying is not allowed here. Select the link and copy it.");
 }
@@ -81,44 +83,22 @@ function Notify() {
 }
 
 function Storage() {
-  const { u, err, load } = useUsage(), [ask, setAsk] = useState<Stored | null>(null);
+  const { u, err, load } = useUsage(), me = useStore((s) => s.members[s.me]), safe = useStore((s) => s.safe), [ask, setAsk] = useState<Stored | null>(null), [code, setCode] = useState(false), all = !!u?.big.some((f) => !f.mine);
   if (err) return <p className="err">{err}</p>; if (!u) return <p className="note">Loading…</p>;
   return <><p className="sub">Hearth stops before Cloudflare's free limits are reached. Delete files here to free up space.</p><Meter label="Photos, videos and voice messages" m={u.chat} bytes /><Meter label="Files shared by link" m={u.link} bytes /><Meter label="Meetings this month" m={u.meet} bytes /><details className="moreinfo"><summary>Monthly transfer limits</summary><Meter label="Uploads" m={u.writes} /><Meter label="Downloads" m={u.reads} /></details>
-    <h3 className="cap">Largest files in chats</h3>{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{f.mine && /^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <FileIcon f={f} />}<span className="ft"><b>{f.name}</b><small>{size(f.size)}, {f.by}, {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
+    <h3 className="cap">{me.owner && !all ? "Your largest files in chats" : "Largest files in chats"}</h3>{me.owner && safe && !all && (code ? <CodeAsk then={() => { setCode(false); load(); }} /> : <button className="btn ghost" onClick={() => setCode(true)}>Show everyone's files</button>)}{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{f.mine && /^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <FileIcon f={f} />}<span className="ft"><b>{f.name}</b><small>{size(f.size)}, {f.by}, {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
     {ask && <Confirm title="Delete this file?" text="It disappears from every chat it was sent to, for everyone." yes="Delete" onYes={() => guard(filesApi(`files/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}</>;
 }
 
-function Members() {
-  const members = useStore((s) => s.members), ready = useStore((s) => s.ready), me = get().me, [inv, setInv] = useState<any[]>([]), [link, setLink] = useState<{ t: string; url: string } | null>(null), [ask, setAsk] = useState<string | null>(null), [note, setNote] = useState(""), [uses, setUses] = useState(1), [who, setWho] = useState<string | null>(null), [gone, setGone] = useState<string | null>(null);
-  const load = () => guard(rpc<any[]>("list_invites")).then((x) => x && setInv(x)); useEffect(() => { load(); }, []);
-  const make = async () => { const c = await guard(rpc<string>("create_invite", { p_uses: uses, p_days: 7, p_note: note })); if (c) { setLink({ t: "Join me on Hearth, our private chat", url: `${location.origin}/join#${c}` }); setNote(""); load(); } };
-  const reset = async (id: string) => { const c = await guard(rpc<string>("create_reset", { p_user: id })); if (c) setLink({ t: "Use this link to choose a new password", url: `${location.origin}/join#${c}` }); };
-  return <>
-    {link && <div className="done"><b>Send this link</b><p className="hint">Send it only to the right person. Anyone who has it can use it.</p><input className="field" readOnly value={link.url} onFocus={(e) => e.target.select()} aria-label="Link" /><button className="btn" onClick={() => shareText(link.t, link.url)}><Icon n="share" />Share link</button></div>}
-    <h3 className="cap">Invite someone</h3><form className="row" onSubmit={(e) => { e.preventDefault(); make(); }}><input className="field" placeholder="Who is it for? (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={40} aria-label="Who is it for" /><select className="field slim" value={uses} onChange={(e) => setUses(+e.target.value)} aria-label="How many people can use it"><option value={1}>1 person</option><option value={5}>5 people</option><option value={20}>20 people</option></select><button className="btn small">Create link</button></form>
-    {inv.length > 0 && <><h3 className="cap">Open invites</h3><ul className="plain">{inv.map((i) => <li key={i.id} className="frow"><span className="ft"><b>{i.note || "Invite link"}</b><small>{i.uses} of {i.max} used, {until(i.expires)}</small></span><button className="btn small ghost red" onClick={() => guard(rpc("revoke_invite", { p_id: i.id })).then(load)}>Cancel invite</button></li>)}</ul></>}
-    <h3 className="cap">People</h3><ul className="plain">{Object.values(members).sort((a, b) => a.name.localeCompare(b.name)).map((m) => <li key={m.id} className="person"><Avatar id={m.id} name={m.name} src={m.avatar} size={40} /><span><b>{m.name}</b><small>@{m.username}{m.owner ? ", manages Hearth" : m.disabled ? ", no access" : ""}</small></span>{m.id !== me && <IconBtn n="dots" w="bold" label={`Options for ${m.name}`} onClick={() => setWho(who === m.id ? null : m.id)} />}{who === m.id && <div className="opts in">{!m.disabled && <button className="btn small ghost" onClick={() => reset(m.id)}>Reset password</button>}<button className={`btn small ghost ${m.disabled ? "" : "red"}`} onClick={() => (m.disabled ? guard(rpc("set_disabled", { p_user: m.id, p_on: false })) : setAsk(m.id))}>{m.disabled ? "Give access" : "Remove access"}</button>{ready && <button className="btn small ghost red" onClick={() => setGone(m.id)}>Delete account</button>}</div>}</li>)}</ul>
-    {ask && <Confirm title={`Remove access for ${members[ask].name}?`} text="They are signed out everywhere and can't come back until you allow it. Their messages stay." yes="Remove access" onYes={() => guard(rpc("set_disabled", { p_user: ask, p_on: true }))} onClose={() => setAsk(null)} />}
-    {gone && members[gone] && <DeleteAccount id={gone} name={members[gone].name} onClose={() => { setGone(null); setWho(null); }} />}
-  </>;
-}
-/** Deleting can't be undone, so the name has to be typed. */
-function DeleteAccount({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
-  const [t, setT] = useState(""), [wipe, setWipe] = useState(false), [busy, setBusy] = useState(false), same = t.trim().toLowerCase() === name.trim().toLowerCase();
-  const go = async () => { setBusy(true); try { await deleteAccount(id, wipe); toast(`${name}'s account was deleted`); onClose(); } catch (e) { toast(words(e)); setBusy(false); } };
-  return <Sheet title={`Delete ${name}'s account?`} onClose={onClose}><p>{name} is signed out everywhere and the account is gone for good. To come back, they need a new invite. If you only want to stop them for now, use Remove access.</p>
-    <label className="check"><input type="checkbox" checked={wipe} onChange={(e) => setWipe(e.target.checked)} /><span>Also delete everything they sent, for everyone</span></label><p className="hint">{wipe ? "Their messages, photos and files disappear from every chat." : "Their messages stay in your chats, without their name."}</p>
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); if (same) go(); }}><label>Type {name} to confirm<input value={t} onChange={(e) => setT(e.target.value)} autoComplete="off" autoCapitalize="none" /></label><div className="row end"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn danger" disabled={!same || busy}>{busy ? "Deleting…" : "Delete account"}</button></div></form></Sheet>;
-}
-
-export function YouPage() {
-  const me = useStore((s) => s.members[s.me]), plus = useStore((s) => s.plus), [tab, setTab] = useState(""), [out, setOut] = useState(false);
+export function YouPage({ devices }: { devices: number }) {
+  const me = useStore((s) => s.members[s.me]), plus = useStore((s) => s.plus), safe = useStore((s) => s.safe), [tab, setTab] = useState(""), [out, setOut] = useState(false);
+  useEffect(() => { if (devices) setTab("devices"); }, [devices]);
   const Go = ({ k, n, c, title, sub }: { k: string; n: string; c: string; title: string; sub: string }) => <button className="rowi" onClick={() => setTab(k)}><i className={`ai ${c}`}><Icon n={n} w="fill" /></i><span className="ft"><b>{title}</b><small>{sub}</small></span><Icon n="right" s={18} /></button>;
-  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], storage: ["Storage", <Storage />], people: ["People and invites", <Members />], look: ["Theme and wallpaper", <Appearance />], sound: ["Ringtones and sounds", <Sounds />], privacy: ["Privacy", <Privacy />], stars: ["Starred messages", <Stars onPick={(m) => { setTab(""); jumpTo(m); }} />] };
+  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], storage: ["Storage", <Storage />], people: ["Manage Hearth", <Manage />], devices: ["Devices", <Devices />], look: ["Theme and wallpaper", <Appearance />], sound: ["Ringtones and sounds", <Sounds />], privacy: ["Privacy", <Privacy />], stars: ["Starred messages", <Stars onPick={(m) => { setTab(""); jumpTo(m); }} />] };
   return <main className="page" aria-label="You"><div className="page-in">
     <button className="hero" style={tint(me.id)} onClick={() => setTab("profile")}><Avatar id={me.id} name={me.name} src={me.avatar} size={84} /><span className="ht"><h1>{me.name}</h1><p className="un">@{me.username}</p>{me.about && <p>{me.about}</p>}</span><span className="he"><Icon n="edit" w="fill" s={20} /><span className="vh">Edit profile</span></span></button>
-    <section className="group">{me.owner && <Go k="people" n="invite" c="a1" title="People and invites" sub="Invite, reset passwords, remove people" />}<Go k="storage" n="box" c="a3" title="Storage" sub="Free space and large files" /><Notify /></section>
-    <section className="group"><Go k="look" n="palette" c="a2" title="Theme and wallpaper" sub={plus ? "Colours, backgrounds, bubbles, text size" : "Light or dark"} />{plus && <><Go k="sound" n="music" c="a1" title="Ringtones and sounds" sub="For calls and new messages" /><Go k="privacy" n="shield" c="a6" title="Privacy" sub="Last seen, read receipts, locked chats" /><Go k="stars" n="star" c="a5" title="Starred messages" sub="Messages you kept" /></>}</section>
+    <section className="group">{(me.owner || !!me.perms?.length) && <Go k="people" n="circles" c="a1" title="Manage Hearth" sub={me.owner ? "People, circles, invites, activity" : "Invites and people"} />}<Go k="storage" n="box" c="a3" title="Storage" sub="Free space and large files" /><Notify /></section>
+    <section className="group"><Go k="look" n="palette" c="a2" title="Theme and wallpaper" sub={plus ? "Colours, backgrounds, bubbles, text size" : "Light or dark"} />{plus && <><Go k="sound" n="music" c="a1" title="Ringtones and sounds" sub="For calls and new messages" /><Go k="privacy" n="shield" c="a6" title="Privacy" sub="Last seen, receipts, locked chats, two-step" />{safe && <Go k="devices" n="device" c="a4" title="Devices" sub="Where you are signed in" />}<Go k="stars" n="star" c="a5" title="Starred messages" sub="Messages you kept" /></>}</section>
     <section className="group"><div className="rowi top"><i className="ai a2"><Icon n="qr" w="fill" /></i><span className="ft"><b>Use Hearth on a computer or TV</b><small>Open Hearth there, choose “Sign in with your phone”, and scan the code with this phone's camera.</small></span></div><button className="rowi red" onClick={() => setOut(true)}><i className="ai a5"><Icon n="out" /></i><span className="ft"><b>Sign out</b></span></button></section>
   </div>
     {pages[tab] && <Sheet key={tab} title={pages[tab][0]} wide={tab === "people" || tab === "look"} onClose={() => setTab("")}>{pages[tab][1]}</Sheet>}

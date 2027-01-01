@@ -1,7 +1,8 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import QR from "qrcode";
-import { cleanName, emailOf, gate, supa, words, ApiError, rpc } from "../lib/api";
-import { useStore } from "../lib/store";
+import { cleanName, deviceName, emailOf, gate, supa, words, ApiError, rpc } from "../lib/api";
+import { codeDone, signOut, useStore } from "../lib/store";
+import { CodeBox, checkCode, recover } from "./Security";
 
 export const Mark = () => <img src="/icon.svg" alt="" width={56} height={56} className="mark" />;
 const Door = ({ children }: { children: ReactNode }) => <main className="door"><div className="door-in"><Mark />{children}</div></main>;
@@ -30,6 +31,15 @@ export function Login() {
       <p className="hint">New here? You need an invite link. Forgot your password? Ask the person who invited you for a reset link.</p>
     </Door>
   );
+}
+
+/** The password was right, and this account also asks for a code. */
+export function CodeDoor() {
+  const [lost, setLost] = useState(false), [v, setV] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const go = async (code = v) => { setErr(""); setBusy(true); try { if (lost) { await recover(code); } else await checkCode(code); codeDone(); } catch (e) { setErr(words(e)); setV(""); setBusy(false); } };
+  return <Door><h1>{lost ? "Use a recovery code" : "Enter your code"}</h1><p className="sub">{lost ? "Type one of the codes you saved. It turns two-step verification off, so set it up again afterwards." : "Open your authenticator app and type the six numbers for Hearth."}</p>
+    <form onSubmit={(e) => { e.preventDefault(); go(); }}>{lost ? <label>Recovery code<input value={v} onChange={(e) => setV(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="abcde-12345" autoFocus /></label> : <CodeBox value={v} onChange={setV} onFull={go} />}{err && <p className="err" role="alert">{err}</p>}<button className="btn" disabled={busy || v.length < 6}>{busy ? "Checking…" : "Continue"}</button></form>
+    <button className="btn ghost" onClick={() => { setLost(!lost); setV(""); setErr(""); }}>{lost ? "Use my authenticator app" : "I don't have my phone"}</button><button className="lnk" onClick={signOut}>Sign out</button></Door>;
 }
 
 export function Join({ code }: { code: string }) {
@@ -62,7 +72,7 @@ export function Join({ code }: { code: string }) {
   );
 }
 
-const device = () => { const a = navigator.userAgent; const b = /Edg/.test(a) ? "Edge" : /Firefox/.test(a) ? "Firefox" : /Chrome/.test(a) ? "Chrome" : /Safari/.test(a) ? "Safari" : "Browser"; const o = /TV|Tizen|Web0S/i.test(a) ? "TV" : /Android/.test(a) ? "Android" : /iPhone|iPad/.test(a) ? "iPhone or iPad" : /Mac/.test(a) ? "Mac" : /Windows/.test(a) ? "Windows" : "computer"; return `${b} on ${o}`; };
+const device = () => deviceName(navigator.userAgent);
 
 /** The new screen shows a code. A phone that is already signed in approves it. */
 function LinkScreen({ onBack }: { onBack: () => void }) {

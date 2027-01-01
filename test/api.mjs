@@ -1,5 +1,7 @@
 // Permissions, limits and uploads, without a browser.
 import assert from "node:assert/strict"; import crypto from "node:crypto";
+// Photos need a signed-in person now; the tests open them as the first person.
+const F = globalThis.fetch; let JAR = ""; globalThis.fetch = (u, o = {}) => F(u, /\/f\//.test(String(u)) && !o.headers?.cookie ? { ...o, headers: { ...o.headers, cookie: `hs=${JAR}` } } : o);
 const S = "http://127.0.0.1:9999", W = "http://127.0.0.1:8787", MB = 1048576; let n = 0; const ok = (t) => console.log(`ok ${++n} ${t}`);
 const gate = async (a, b = {}, t) => { const r = await fetch(`${S}/functions/v1/gate`, { method: "POST", headers: t ? { authorization: `Bearer ${t}` } : {}, body: JSON.stringify({ a, ...b }) }); return { s: r.status, ...(await r.json()) }; };
 const login = async (u, p) => { const r = await (await fetch(`${S}/auth/v1/token?grant_type=password`, { method: "POST", body: JSON.stringify({ email: `${u}@hearth.invalid`, password: p }) })).json(); return r.access_token && { t: r.access_token, id: r.user.id }; };
@@ -14,7 +16,7 @@ assert.equal((await gate("join", { code: A, username: "ana", name: "Ana", passwo
 assert.ok((await gate("join", { code: A, username: "ana", name: "Ana", password: "password1" })).ok);
 assert.equal((await gate("join", { code: A, username: "eve", name: "Eve", password: "password1" })).error, "bad_invite"); ok("invites are needed, and work once");
 for (const b of [{ email: "eve@evil.test", password: "password1" }, { email: "eve@hearth.invalid", password: "password1" }, {}]) assert.equal((await fetch(`${S}/auth/v1/signup`, { method: "POST", body: JSON.stringify(b) })).status, 403); ok("nobody can open an account by going around the website");
-const ana = await login("ana", "password1"); assert.equal((await rpc(ana, "whoami")).owner, true); ok("the first person manages the app");
+const ana = await login("ana", "password1"); JAR = ana.t; assert.equal((await rpc(ana, "whoami")).owner, true); ok("the first person manages the app");
 const inv = await rpc(ana, "create_invite", { p_uses: 5, p_days: 7 });
 const race = await Promise.all(["ben", "ben"].map((u) => gate("join", { code: inv, username: u, name: "Ben", password: "password1" }))); assert.equal(race.filter((r) => r.ok).length, 1);
 for (const u of ["cleo", "dan"]) assert.ok((await gate("join", { code: inv, username: u, name: u[0].toUpperCase() + u.slice(1), password: "password1" })).ok);
@@ -43,7 +45,7 @@ let last; for (let i = 0; i < 80; i++) { last = await up(ana, Buffer.from("x"));
 assert.equal((await files(`files/${f.id}`, { method: "DELETE" }, ana)).ok, true); assert.equal((await fetch(`${W}/f/${f.id}`)).status, 404); ok("deleting frees the space");
 
 // ---- resets, removing access, QR
-const rc = await rpc(ana, "create_reset", { p_user: ben.id }); assert.ok((await gate("reset", { code: rc, password: "newpass99" })).ok); assert.equal((await gate("reset", { code: rc, password: "newpass00" })).error, "bad_invite"); assert.ok(!(await login("ben", "password1")) && (await login("ben", "newpass99"))); ok("password reset link works once");
+const rc = await rpc(ana, "create_reset", { p_user: ben.id }); assert.ok((await gate("reset", { code: rc, password: "newpass99" })).ok); assert.equal((await gate("reset", { code: rc, password: "newpass00" })).error, "bad_invite"); assert.ok(!(await login("ben", "password1")) && (await login("ben", "newpass99"))); ben.t = (await login("ben", "newpass99")).t; ok("password reset link works once");
 const l = await gate("link_start", { device: "TV" }); assert.equal((await gate("link_poll", l)).state, "waiting"); assert.equal((await gate("link_poll", { code: l.code, secret: "guess" })).state, "expired"); assert.equal((await rpc(cleo, "link_info", { p_code: l.code })).device, "TV"); assert.equal(await rpc(cleo, "link_approve", { p_code: l.code }), true); assert.equal(await rpc(dan, "link_approve", { p_code: l.code }), false); const lp = await gate("link_poll", l); assert.ok(lp.token); assert.equal((await gate("link_poll", l)).state, "expired"); ok("QR sign-in works once, and only for the screen that asked");
 await rpc(ben, "save_push", { p_endpoint: "https://push.test/1", p_p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", p_auth: "tBHItJI5svbpez7KI4CCXg" }); await rpc(ben, "save_push", { p_endpoint: "https://push.test/gone", p_p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", p_auth: "tBHItJI5svbpez7KI4CCXg" });
 const pm = await msg(ana, c.id, "ping"); assert.equal((await gate("push", { id: pm.id }, cleo.t)).sent, 0); assert.equal((await gate("push", { id: pm.id }, ana.t)).sent, 1); const ps = await (await fetch(`${S}/_pushes`)).json(); assert.deepEqual([ps.length, ps[0].body.title, ps[0].body.body], [2, "Ana", "ping"]); assert.equal((await gate("push", { id: pm.id }, ana.t)).sent, 1); assert.equal((await (await fetch(`${S}/_pushes`)).json()).length, 3); ok("notifications go to the other person only, and dead devices are forgotten");

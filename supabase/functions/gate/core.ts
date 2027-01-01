@@ -28,6 +28,18 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     if (!r.ok) { const e: any = new Error(r.data?.message || "server_error"); e.known = !!r.data?.message; throw e; }
     return r.data;
   };
+  const asker = async () => {
+    const auth = req.headers.get("authorization") || "", me = await fetch(env.url + "/auth/v1/user", { headers: { apikey: env.key, authorization: auth } });
+    if (!me.ok) return null;
+    let session = ""; try { session = JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).session_id; } catch { /* checked above */ }
+    return { id: (await me.json()).id as string, session };
+  };
+  const dropFactors = async (id: string) => {
+    if (!/^[0-9a-f-]{36}$/.test(id)) return false;
+    const l = await call(`/auth/v1/admin/users/${id}/factors`, undefined, "GET"); if (!l.ok) { console.error("factors", l.status, l.data); return false; }
+    for (const f of l.data ?? []) { const r = await call(`/auth/v1/admin/users/${id}/factors/${f.id}`, undefined, "DELETE"); if (!r.ok) { console.error("factor", r.status, r.data); return false; } }
+    return true;
+  };
   const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
   const goodPassword = (p: string) => p.length >= 8 && p.length <= 72;
 
@@ -103,6 +115,28 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         }));
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
         return out({ sent });
+      }
+      // Who is asking, read from the server and not from the request.
+      case "signin": {
+        const c = await asker(); if (!c) return fail("not_signed_in", 401);
+        const r = await rpc("svc_signin", { p_user: c.id, p_session: c.session });
+        if (!r?.subs?.length) return out({ sent: 0 });
+        const keys = await vapid(rpc, env), a = String(r.agent || ""), where = `${/Edg/.test(a) ? "Edge" : /Firefox/.test(a) ? "Firefox" : /Chrome|CriOS/.test(a) ? "Chrome" : /Safari/.test(a) ? "Safari" : "a browser"} on ${/Android/.test(a) ? "Android" : /iPhone|iPad/.test(a) ? "iPhone or iPad" : /Mac/.test(a) ? "Mac" : /Windows/.test(a) ? "Windows" : "a computer"}`;
+        const body = JSON.stringify({ title: "New sign-in to your account", body: `${where}. Not you? Open Hearth, You, Devices.`, alert: 1 });
+        await Promise.all(r.subs.map((s: any) => env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, 86400).catch(() => 0)));
+        return out({ sent: r.subs.length });
+      }
+      // The phone with the codes is lost: a recovery code takes two-step verification off.
+      case "recover": {
+        const c = await asker(); if (!c) return fail("not_signed_in", 401);
+        if (!(await rpc("svc_recover", { p_user: c.id, p_code: str(b.code, 40) }))) return fail("wrong_code");
+        return (await dropFactors(c.id)) ? out({ ok: true }) : fail("server_error", 500);
+      }
+      // The manager helps someone who lost both. The database checks the manager and the code first.
+      case "clear_code": {
+        const r = await fetch(env.url + "/rest/v1/rpc/may_clear", { method: "POST", headers: { apikey: req.headers.get("apikey") || "", authorization: req.headers.get("authorization") || "", "content-type": "application/json" }, body: JSON.stringify({ p_user: str(b.user) }) });
+        const d = await r.json().catch(() => null); if (!r.ok || d !== true) return fail(/^[a-z_]{3,30}$/.test(d?.message ?? "") ? d.message : "not_owner", 403);
+        return (await dropFactors(str(b.user))) ? out({ ok: true }) : fail("server_error", 500);
       }
       case "vapid": return out({ key: (await vapid(rpc, env)).publicKey });
       default: return fail("bad_request");

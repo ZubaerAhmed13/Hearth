@@ -127,6 +127,8 @@ export class Vault extends DurableObject<Env> {
     return { ok: true, id: f.id, expires: f.expires };
   }
 
+  /** What somebody has to prove before a file is read. Files sent by link are open to whoever has the link. */
+  peek(fid: string) { const f = this.get(fid); return f && f.state === "ok" && !(f.expires && f.expires < Date.now()) ? { pool: f.pool, owner: f.owner, once: !!f.once } : null; }
   open(fid: string, count: boolean): Res<{ key: string; name: string; mime: string; size: number; pool: Pool; once: boolean }> {
     const f = this.get(fid);
     if (!f || f.state !== "ok" || (f.expires && f.expires < Date.now())) return no("not_found", 404);
@@ -240,6 +242,16 @@ export async function memberByToken(t: string | undefined, env: Env): Promise<Me
   return m;
 }
 
+// Pictures are loaded by the browser itself, which can't send a token. So the token also sits in a cookie that scripts can't read and that only file addresses get.
+const cookie = (req: Request) => /(?:^|;\s*)hs=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
+const fine = new Map<string, number>();
+async function mayOpen(m: Member, t: string, fid: string, env: Env): Promise<boolean> {
+  const k = `${m.id}|${fid}`; if ((fine.get(k) ?? 0) > Date.now()) return true;
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/file_ok`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ p_id: fid }) });
+  const ok = r.ok ? (await r.json()) === true : r.status === 404; // 404: the database doesn't have the question yet
+  if (ok) { if (fine.size > 5000) fine.clear(); fine.set(k, Date.now() + 300_000); }
+  return ok;
+}
 const INLINE = /^(image\/(jpeg|png|webp|gif|avif)|video\/(mp4|webm|quicktime|ogg)|audio\/[a-z0-9.+-]+)$/;
 
 export default {
@@ -252,6 +264,12 @@ export default {
       if (p[0] === "f" && p[1]) return await download(req, url, p[1], vault, env);
       const k = url.searchParams.get("k") ?? "";
       if (p[1] === "share" && p[2] && req.method === "GET") return reply(await vault.info(p[2]));
+      if (p[1] === "session") {
+        if (req.method === "DELETE") return new Response(null, { status: 204, headers: { "set-cookie": "hs=; Path=/f; Max-Age=0; HttpOnly; Secure; SameSite=Strict", "clear-site-data": '"cache"' } });
+        const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+        if (req.method !== "POST" || !/^[\w.-]{20,6000}$/.test(t) || !(await memberByToken(t, env))) return json({ error: "not_signed_in" }, 401);
+        return new Response(null, { status: 204, headers: { "set-cookie": `hs=${t}; Path=/f; Max-Age=3600; HttpOnly; Secure; SameSite=Strict`, "cache-control": "no-store" } });
+      }
       if (p[1] === "storage" && req.method === "GET") {
         const m = await member(req, env);
         return m ? json(await vault.overview(m)) : json({ error: "not_signed_in" }, 401);
@@ -347,8 +365,15 @@ async function previewImage(t: string, env: Env) {
 
 async function download(req: Request, url: URL, fid: string, vault: DurableObjectStub<Vault>, env: Env) {
   if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "not_found" }, 405);
-  if (req.headers.get("if-none-match") === `"${fid}"`) return new Response(null, { status: 304 });
   const range = req.headers.get("range");
+  const f = await vault.peek(fid);
+  if (!f) return json({ error: "not_found" }, 404);
+  if (f.pool === "chat") {
+    const t = cookie(req) ?? req.headers.get("authorization")?.replace(/^Bearer /, ""), m = await memberByToken(t, env);
+    if (!m) return json({ error: "not_signed_in" }, 401);
+    if (f.owner !== m.id && !f.once && !(await mayOpen(m, t!, fid, env))) return json({ error: "not_found" }, 404);
+  }
+  if (req.headers.get("if-none-match") === `"${fid}"`) return new Response(null, { status: 304 });
   const r = await vault.open(fid, req.method === "GET" && (!range || /^bytes=0-/.test(range)));
   if (!r.ok) return reply(r);
   const inline = INLINE.test(r.mime) && !url.searchParams.has("dl");
@@ -357,7 +382,7 @@ async function download(req: Request, url: URL, fid: string, vault: DurableObjec
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(r.name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())}`,
     "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "referrer-policy": "no-referrer",
     "cache-control": r.once ? "private, no-store" : r.pool === "chat" ? "private, max-age=31536000, immutable" : "private, no-cache",
-    "accept-ranges": "bytes", etag: `"${fid}"`, "access-control-allow-origin": "*",
+    "accept-ranges": "bytes", etag: `"${fid}"`, ...(r.pool === "link" ? { "access-control-allow-origin": "*" } : {}),
   });
   let from = 0, to = r.size - 1, status = 200;
   const m = range && /^bytes=(\d*)-(\d*)$/.exec(range);

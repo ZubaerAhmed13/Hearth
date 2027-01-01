@@ -14,7 +14,7 @@ export function PhotoPick({ id, name, value, group, onChange }: { id: string; na
 
 export function People({ skip = [], pick, sel }: { skip?: string[]; pick: (id: string) => void; sel?: string[] }) {
   const members = useStore((s) => s.members), [q, setQ] = useState("");
-  const l = useMemo(() => Object.values(members).filter((m) => !m.disabled && !skip.includes(m.id) && (m.name + m.username).toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)), [members, q, skip]);
+  const l = useMemo(() => Object.values(members).filter((m) => !m.disabled && !m.out && !skip.includes(m.id) && (m.name + m.username).toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)), [members, q, skip]);
   return <><input className="field" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />{!l.length && <p className="note">{q ? "Nobody found." : "Nobody else is here yet. The person who manages Hearth can invite people from the You tab."}</p>}<ul className="plain scroll">{l.map((m) => { const body = <><Avatar id={m.id} name={m.name} src={m.avatar} size={42} /><span><b>{m.id === get().me ? "Notes to yourself" : m.name}</b><small>{m.about || `@${m.username}`}</small></span></>; return <li key={m.id}>{sel ? <label className="person">{body}<input type="checkbox" checked={sel.includes(m.id)} onChange={() => pick(m.id)} /></label> : <button className="person" onClick={() => pick(m.id)}>{body}</button>}</li>; })}</ul></>;
 }
 

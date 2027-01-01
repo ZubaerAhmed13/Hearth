@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { ApiError, filesApi, gate, rpc, supa, words } from "./api";
+import { ApiError, dropPass, filePass, filesApi, gate, hooks, rpc, supa, words } from "./api";
 import { type FileInfo, type LinkInfo, type Prepared, type Upload, CHAT_MAX, upload } from "./files";
 import { type Look, type Prefs, paint } from "./look";
 import { ding } from "./sound";
 
-export type Member = { id: string; username: string; name: string; about: string; avatar: string | null; owner: boolean; disabled: boolean };
+export type Member = { id: string; username: string; name: string; about: string; avatar: string | null; owner: boolean; disabled: boolean; /** No longer in the same circle: only the name is known. */ out?: boolean; circles?: string[]; perms?: string[]; code?: boolean };
+export type Circle = { id: string; name: string };
 export type Kind = "text" | "image" | "video" | "audio" | "file" | "system" | "call" | "location" | "contact" | "poll" | "event";
 export type CallInfo = { room: string; video: boolean; state: "ringing" | "live" | "ended" | "missed" | "declined"; in: string[]; no: string[]; t0?: number; dur?: number };
 export type Place = { lat: number; lng: number; near?: number };
@@ -16,23 +17,25 @@ type Card = Place | Contact | Poll | Event_;
 const CARDS = ["location", "contact", "poll", "event"];
 export type Reply = { id: number; sender: string; kind: Kind; body: string; deleted: boolean; fname?: string; dur?: number | null };
 export type Msg = { id: number; chat: string; sender: string; cid: string; kind: Kind; body: string; file: FileInfo | null; reply: Reply | null; fwd: boolean; at: number; edited: boolean; deleted: boolean; rev: number; reactions: { u: string; e: string }[]; votes?: { u: string; c: number[] }[]; exp?: number | null; opened?: string[] | null };
-export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; self?: boolean; muted: boolean; pinned: boolean; archived?: boolean; fav?: boolean; marked?: boolean; locked?: boolean; look?: Look; ttl?: number; about?: string; announce?: boolean; pins?: Msg[]; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
+export type Chat = { id: string; kind: "direct" | "group"; name: string | null; avatar: string | null; created: number; self?: boolean; muted: boolean; pinned: boolean; archived?: boolean; fav?: boolean; marked?: boolean; locked?: boolean; look?: Look; ttl?: number; about?: string; announce?: boolean; pins?: Msg[]; shut?: boolean; members: { u: string; role: "admin" | "member"; read: number; got: number }[]; last: Msg | null; unread: number };
 export type Pending = { cid: string; chat: string; kind: Kind; body: string; file: Partial<FileInfo> | null; reply: Reply | null; fwd: boolean; at: number; state: "sending" | "failed"; error?: string; progress?: number; preview?: string };
 
 export type State = {
-  phase: "loading" | "out" | "in"; me: string; members: Record<string, Member>; chats: Record<string, Chat>;
+  phase: "loading" | "out" | "code" | "in"; me: string; members: Record<string, Member>; chats: Record<string, Chat>;
   msgs: Record<string, Msg[]>; end: Record<string, boolean>; pending: Pending[]; typing: Record<string, Record<string, { what: string; until: number }>>;
   live: boolean; active: string | null; toast: { t: string; act?: string; go?: () => void } | null; vapid: string | null; loadError: string | null;
   /** The database knows calls, polls, events and deleting accounts. */
   ready: boolean;
   /** It also knows lists, archive, stars, pins, disappearing messages and privacy. */
   plus: boolean; prefs: Prefs; privacy: { seen: boolean; read: boolean }; stars: Record<number, true>;
+  /** It knows circles and two-step verification. Circles are only sent to the person who manages Hearth. */
+  safe: boolean; circles: Circle[]; session: string; /** Goes up when the pass for photos was renewed. */ pass: number; /** A new sign-in to this account on another device. */ alert: string | null;
   /** Chats or messages that are picked, the part of the chat list that is open, and whether locked chats may be shown. */
   sel: { kind: "chat" | "msg"; ids: string[]; at?: { x: number; y: number } } | null; goto: number | null; folder: "" | "archived" | "locked"; unlocked: boolean;
   /** Someone is calling me, and the call I am in. */
   ring: Msg | null; call: { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null } | null; small: boolean;
 };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, small: false };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, small: false };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
@@ -132,6 +135,8 @@ function onEvent(ev: string, p: any) {
     case "prefs": set({ prefs: p }); paint(p); break;
     case "privacy": set({ privacy: p }); break;
     case "stars": setStars(p.ids, p.on); break;
+    case "signin": if (p.session !== S.session) set({ alert: p.agent || "" }); break;
+    case "out": if (p.sessions?.includes(S.session)) { toast("You were signed out on this device."); signOut(); } break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
   }
@@ -163,8 +168,9 @@ export function resync(): Promise<void> {
       rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
       for (const id in chats) { const l = S.chats[id]?.last; if (l && !(l.exp && l.exp <= now()) && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
       if (b.v >= 3) paint(b.prefs);
+      if (b.fresh) gate("signin").catch(() => {});
       if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });
       if (Object.values(chats).some((c) => c.last && c.last.id > (mine(c)?.got ?? 0))) ackSoon();
     } while (again);
@@ -186,7 +192,7 @@ async function connect(uid: string) {
 
 let started = "";
 export async function start() {
-  supa.auth.onAuthStateChange((ev, s) => { if (ev === "SIGNED_OUT") { started = ""; reset(); } else if (s && s.user.id !== started) { started = s.user.id; setTimeout(() => enter(s.user.id), 0); } else if (!s && ev === "INITIAL_SESSION") set({ phase: "out" }); });
+  supa.auth.onAuthStateChange((ev, s) => { if (ev === "SIGNED_OUT") { started = ""; reset(); } else if (s && s.user.id !== started) { started = s.user.id; setTimeout(() => enter(s.user.id), 0); } else if (s && (ev === "TOKEN_REFRESHED" || ev === "MFA_CHALLENGE_VERIFIED")) setTimeout(renew, 0); else if (!s && ev === "INITIAL_SESSION") set({ phase: "out" }); });
   const wake = () => { if (S.phase !== "in" || !visible()) return; if (Date.now() - lastSync > 5000) resync().catch(() => {}); beat(); flush(); };
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("online", wake);
@@ -208,16 +214,26 @@ function expire() {
 }
 const beat = () => rpc("presence").catch(() => {});
 
+hooks.needCode = () => { if (S.phase === "in") set({ phase: "code" }); };
+/** After a new token: photos need it too, and so does the live connection. */
+export async function renew() { await supa.realtime.setAuth().catch(() => {}); if (await filePass()) set({ pass: S.pass + 1 }); }
+export const closeAlert = () => set({ alert: null });
+/** The code was right, so everything can be opened now. */
+export const codeDone = () => enter(started);
+
 async function enter(uid: string) {
   set({ phase: "loading", me: uid });
+  const pass = filePass();
   loadOutbox(uid);
   for (;;) {
     if (started !== uid) return;
     try { await resync(); break; } catch (e) {
       if ((e as ApiError).code === "not_a_member") { toast(words(e)); return signOut(); }
+      if ((e as ApiError).code === "need_code") return set({ phase: "code" }); if ((e as ApiError).code === "signed_out") return;
       set({ loadError: words(e) }); await new Promise((r) => setTimeout(r, 4000));
     }
   }
+  pass.then(async (ok) => { if (!ok && await filePass()) set({ pass: S.pass + 1 }); });
   const m = /^#c=([0-9a-f-]{36})$/.exec(location.hash); if (m && S.chats[m[1]]) openChat(m[1]);
   history.replaceState(null, "", location.pathname);
   connect(uid); flush();
@@ -226,7 +242,7 @@ function reset() { if (ch) supa.removeChannel(ch); ch = null; rev = 0; S = { ...
 export async function signOut() {
   if (S.me) localStorage.removeItem(`outbox:${S.me}`);
   try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await rpc("drop_push", { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch { /* notifications were never on */ }
-  await supa.auth.signOut({ scope: "local" }).catch(() => {});
+  await dropPass(); await supa.auth.signOut({ scope: "local" }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ actions

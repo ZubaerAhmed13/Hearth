@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks } from "../lib/store";
+import { type CallInfo, type Chat, type Msg, type Pending, discard, get, mine, nameOf, retry, ticks, useStore } from "../lib/store";
 import { type FileInfo, clock, fileUrl, size } from "../lib/files";
 import type { LinkInfo } from "../lib/files";
 import { Avatar, hhmm, Icon, tint, until } from "./bits";
@@ -32,6 +32,7 @@ export const Ticks = ({ s }: { s: 0 | 1 | 2 | -1 }) => (
 let playing: HTMLAudioElement | null = null;
 function Voice({ f, src, who }: { f: Partial<FileInfo>; src: string; who: string }) {
   const a = useRef<HTMLAudioElement>(null), [on, setOn] = useState(false), [at, setAt] = useState(0), [rate, setRate] = useState(1), [bad, setBad] = useState(false);
+  const pass = useStore((s) => s.pass); useEffect(() => { if (bad) { setBad(false); a.current?.load(); } }, [pass]);
   const dur = f.dur || 0, wave = f.wave ?? Array(40).fill(20);
   const toggle = () => { const x = a.current!; if (on) return x.pause(); if (playing && playing !== x) playing.pause(); playing = x; x.playbackRate = rate; x.play().catch(() => setBad(true)); };
   const seek = (e: React.PointerEvent<HTMLDivElement>) => { const r = e.currentTarget.getBoundingClientRect(); const t = ((e.clientX - r.left) / r.width) * dur; if (a.current && dur) { a.current.currentTime = t; setAt(t); } };
@@ -47,8 +48,9 @@ function Voice({ f, src, who }: { f: Partial<FileInfo>; src: string; who: string
 }
 
 function Media({ m, onView }: { m: Msg | Pending; onView?: (m: Msg) => void }) {
-  const f = m.file!, pend = "state" in m ? m : null, [gone, setGone] = useState(false), [seen, setSeen] = useState(false);
+  const f = m.file!, pend = "state" in m ? m : null, [gone, setGone] = useState(false), pass = useStore((s) => s.pass), [seen, setSeen] = useState(false);
   const src = pend ? pend.preview! : fileUrl(f as FileInfo);
+  useEffect(() => setGone(false), [pass]); // the pass for photos was renewed: try again
   const w = f.w || 4, h = f.h || 3, ratio = Math.min(Math.max(w / h, 0.6), 1.9);
   if (gone) return <div className="gone"><Icon n={m.kind} s={20} />This {m.kind === "image" ? "photo" : "video"} is no longer available</div>;
   return (

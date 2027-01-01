@@ -1,12 +1,13 @@
 // What people set up for themselves: looks, sounds, lists, privacy, starred messages and locked chats.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Chat, type Msg, colourOf, get, guard, isSelf, nameOf, openChat, other, photo, savePrefs, savePrivacy, setChats, soundOf, star, title, toast, unlock, useStore } from "../lib/store";
-import { rpc, supa, emailOf } from "../lib/api";
+import { rightPassword, rpc } from "../lib/api";
 import { shrinkWall, upload } from "../lib/files";
 import { filesApi } from "../lib/api";
 import { BUBBLES, COLOURS, GROUNDS, HEARTH, type List, type Look, PATTERNS, SCENES, SIZES, THEMES, accentVars, usable, isHex, mode, oldWall, paper } from "../lib/look";
 import { NONE, RING, RINGS, TONE, TONES, hushSample, sample } from "../lib/sound";
 import { preview } from "./Bubble";
+import { TwoStep } from "./Security";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, tint, when } from "./bits";
 
 // ------------------------------------------------------------------- looks
@@ -110,18 +111,18 @@ export function Unlock({ onBack }: { onBack: () => void }) {
   const miss = (t: string) => { misses++; if (misses % 5 === 0) waitTill = Date.now() + 30_000 * (misses / 5); setErr(Date.now() < waitTill ? "Too many tries. Wait a moment and try again." : t); };
   const held = () => { if (Date.now() < waitTill) { setErr(`Too many tries. Wait ${Math.ceil((waitTill - Date.now()) / 1000)} seconds.`); return true; } return false; };
   const go = async () => { if (held()) return; if (!pin) return unlock(); setBusy(true); const ok = (await hash(v, pin.s)) === pin.h; setBusy(false); setV(""); if (ok) { misses = 0; unlock(); } else miss("That's not the PIN."); };
-  const byPw = async () => { if (held()) return; setBusy(true); const r = await supa.auth.signInWithPassword({ email: emailOf(me.username), password: pw }).catch(() => null); setBusy(false); setPw(""); if (r?.data.session) { misses = 0; await savePrefs({ pin: null }); unlock(); toast("Your PIN was removed. Choose a new one under You, Privacy."); } else miss("That's not your password."); };
+  const byPw = async () => { if (held()) return; setBusy(true); const r = await guard(rightPassword(me.username, pw)); setBusy(false); setPw(""); if (r === undefined) return; if (r) { misses = 0; await savePrefs({ pin: null }); unlock(); toast("Your PIN was removed. Choose a new one under You, Privacy."); } else miss("That's not your password."); };
   return <div className="gate"><i className="ai a0 rnd big"><Icon n="lock" s={34} w="fill" /></i><h2>Locked chats</h2>{forgot ? <form onSubmit={(e) => { e.preventDefault(); byPw(); }}><label>Your Hearth password<input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></label>{err && <p className="err" role="alert">{err}</p>}<button className="btn" disabled={!pw || busy}>Unlock</button><button type="button" className="btn ghost" onClick={() => { setForgot(false); setErr(""); }}>Use my PIN</button></form>
     : <form onSubmit={(e) => { e.preventDefault(); go(); }}><PinBox label="Enter your PIN" value={v} onChange={(x) => { setV(x); setErr(""); }} auto />{err && <p className="err" role="alert">{err}</p>}<button className="btn" disabled={v.length < 4 || busy}>Unlock</button><button type="button" className="lnk" onClick={() => { setForgot(true); setErr(""); }}>I forgot my PIN</button></form>}<button className="btn ghost" onClick={onBack}>Back to chats</button></div>;
 }
 
 // ----------------------------------------------------------------- privacy
 export function Privacy() {
-  const p = useStore((s) => s.privacy), pin = useStore((s) => s.prefs.pin), open = useStore((s) => s.unlocked), [set, setSet] = useState(false);
+  const p = useStore((s) => s.privacy), pin = useStore((s) => s.prefs.pin), open = useStore((s) => s.unlocked), safe = useStore((s) => s.safe), [set, setSet] = useState(false);
   const change = () => (pin && !open ? toast("Open your locked chats first, then change the PIN.") : setSet(true));
   return <><label className="check two"><span><b>Last seen and online</b><small>Others see when you were last here. If you turn this off, you can't see it for others either.</small></span><input type="checkbox" className="sw" checked={p.seen} onChange={(e) => savePrivacy({ ...p, seen: e.target.checked })} /></label>
     <label className="check two"><span><b>Read receipts</b><small>Others see that you read their message. If you turn this off, you can't see it for others either.</small></span><input type="checkbox" className="sw" checked={p.read} onChange={(e) => savePrivacy({ ...p, read: e.target.checked })} /></label>
-    <button className="rowi" onClick={change}><i className="ai a0"><Icon n="lock" w="fill" /></i><span className="ft"><b>{pin ? "Change the PIN for locked chats" : "Set a PIN for locked chats"}</b><small>To lock a chat, press and hold it in your list, then tap More.</small></span><Icon n="right" s={18} /></button>{set && <SetPin onClose={() => setSet(false)} then={() => toast("PIN saved")} />}</>;
+    <button className="rowi" onClick={change}><i className="ai a0"><Icon n="lock" w="fill" /></i><span className="ft"><b>{pin ? "Change the PIN for locked chats" : "Set a PIN for locked chats"}</b><small>To lock a chat, press and hold it in your list, then tap More.</small></span><Icon n="right" s={18} /></button>{safe && <TwoStep />}{set && <SetPin onClose={() => setSet(false)} then={() => toast("PIN saved")} />}</>;
 }
 
 // ----------------------------------------------------------------- starred
