@@ -26,11 +26,13 @@ export function bowl(m: Throw, was: boolean[], film = false): { up: boolean[]; g
 /** The points after each frame, or null while they can't be known yet. */
 export function tally(r: number[][], frames: number): (number | null)[] { const all = r.flat(), out: (number | null)[] = []; let i = 0, sum = 0; for (let f = 0; f < frames; f++) { const x = r[f]; if (!x?.length) { out.push(null); continue; } const need = x[0] === 10 ? 3 : (x[0] ?? 0) + (x[1] ?? 0) === 10 ? 3 : 2, got = f === frames - 1 ? x.slice(0, 3) : all.slice(i, i + need), full = f === frames - 1 ? x.length >= need || (x.length === 2 && need === 2) : got.length === need && (x.length === 2 || x[0] === 10); i += x.length; if (!full || out.includes(null)) { out.push(null); continue; } sum += got.reduce((a, b) => a + b, 0); out.push(sum); } return out; }
 export const total = (r: number[][], frames: number) => { let t = 0; for (const x of tally(r, frames)) if (x !== null) t = x; return t; };
+/** The points up to now, with what the open frames have for sure. */
+export const sofar = (r: number[][], frames: number) => { const all = r.flat(); let i = 0, t = 0; r.forEach((x, f) => { const need = f === frames - 1 ? x.length : x[0] === 10 || (x[0] ?? 0) + (x[1] ?? 0) === 10 ? 3 : 2; for (const v of (f === frames - 1 ? x : all.slice(i, i + Math.max(need, x.length)))) t += v; i += x.length; }); return t; };
 /** Every pin that fell, for a picture of who leads while bonuses are still open. */
 const done = (x: number[] | undefined, last: boolean) => !!x && (last ? (x[0] === 10 || x[0] + x[1] === 10 ? x.length === 3 : x.length === 2) : x[0] === 10 || x.length === 2), ALL = Array(10).fill(true) as boolean[];
 const advance = (s: Bowling): Bowling => { let t = s.t, f = s.f; do { t++; if (t === s.n) { t = 0; f++; } } while (s.out[t] && f < s.frames); return { ...s, t, f, up: ALL }; };
 export const bowling: Rules<Bowling, Throw> = {
-  id: "bowling", min: 2, max: 6, luck: true, opts: [{ key: "frames", name: "Frames", values: [[10, "10 frames"], [5, "5 frames"]] }], lasts: (s) => s.l?.ms ?? 0,
+  id: "bowling", min: 2, max: 6, luck: true, opts: [{ key: "frames", name: "Frames", values: [[10, "10 frames"], [5, "5 frames"], [3, "3 frames"]] }], lasts: (s) => s.l?.ms ?? 0,
   start: (n, o) => ({ n, out: Array(n).fill(false), rolls: Array.from({ length: n }, () => []), frames: o.frames ?? 10, f: 0, t: 0, up: ALL, k: 0 }), turn: (s) => [s.t], list: (s, seat) => (seat === s.t && s.f < s.frames ? [{ x: 0, a: 0, p: 600, h: 0 }] : []),
   play(s, seat, m, rnd) {
     if (seat !== s.t || s.f >= s.frames || !m || typeof m !== "object") return bad(); const shaky = (by: number) => (rnd() + rnd() - 1) * by, shot: Throw = { x: fix(inside(m.x, -WIDE / 2 + BALL, WIDE / 2 - BALL)), a: fix(inside(m.a, -90, 90) + shaky(2.4)), p: Math.round(inside(m.p, 1, 1000)), h: fix(inside(m.h, -1, 1) + shaky(0.03)) };

@@ -22,7 +22,7 @@ def stone(name, white, seed=0):
 def four(name, col, dark):
     top(1.0, shadow=False, exp=-.2); m = mat(col, .25, coat=.5); lathe([(0, 0), (.44, 0), (.44, 0), (.47, .04), (.47, .12), (.44, .16), (.44, .16), (.36, .16), (.36, .16), (.335, .11), (.335, .11), (0, .11)], m, 128, 5); torus(0, 0, .115, .2, .028, m); plate([(math.cos(math.pi / 2 + k * math.pi / 5) * (.15 if k % 2 == 0 else .065), math.sin(math.pi / 2 + k * math.pi / 5) * (.15 if k % 2 == 0 else .065)) for k in range(10)], .05, m, .014, .1); return shoot(name)
 def carrom(name, kind):
-    top(1.24, px=192, exp=-.2); cols = {"a": ("#ffdf9c", "#dfae62"), "b": ("#3c2c26", "#1b1210"), "q": ("#d8273a", "#a3152a")}
+    top(1.24, px=192, exp=-.2); cols = {"a": ("#fff3e2", "#f0d9c0"), "b": ("#35302e", "#1a1716"), "q": ("#d8273a", "#a3152a")}
     if kind == "s":
         m = mat("#fbf7ec", .16, coat=1); b = mat("#1c5fb0", .25, coat=.8); g = mat("#e0a52c", .2, metal=.9); lathe([(0, 0), (.44, 0), (.44, 0), (.47, .03), (.47, .09), (.44, .12), (.44, .12), (0, .12)], m, 128, 4); torus(0, 0, .12, .385, .018, b); torus(0, 0, .12, .33, .009, g)
         plate([(math.cos(math.pi / 2 + k * math.pi / 8) * (.27 if k % 2 == 0 else .12), math.sin(math.pi / 2 + k * math.pi / 8) * (.27 if k % 2 == 0 else .12)) for k in range(16)], .012, b, .003, .117); cyl(0, 0, .13, .06, .01, g); return shoot(name)

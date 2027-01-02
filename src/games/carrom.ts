@@ -1,11 +1,11 @@
 // Carrom: flick the striker and send the pieces into the corners. Two play for a colour, or two to four for points.
 import { type Disc, type Field, type Hit, dir, fix, inside, roll } from "./physics";
 import { type Rules, bad } from "./types";
-export const SIZE = 74, PR = 1.65, SR = 2.15, LINE = 11.5, EDGE = 15, FAST = 420;
+export const SIZE = 74, PR = 1.95, SR = 2.6, LINE = 11.5, EDGE = 16, FAST = 420;
 type P = [number, number]; export type Flick = { /** where the striker lies on the line, from 0 to 1 */ x: number; d: P; p: number };
 /** 0 is the queen, 1 to 9 are light and 10 to 18 are dark. Directions are as seen from seat 0. */
 export type Carrom = { n: number; out: boolean[]; b: (P | null)[]; t: number; pts: number[]; /** playing for points */ free: boolean; /** who took the queen: wait until it is covered, or for good */ queen: { s: number; done: boolean } | null; won?: number[]; why?: string; l?: { s: number; was: (P | null)[]; shot: Flick; from: P; pots: number[]; back: number[]; foul: boolean; got: number; ms: number }; k: number };
-const Q = 3.1; export const HOLES: [number, number, number][] = [[Q, Q, 2.75], [SIZE - Q, Q, 2.75], [Q, SIZE - Q, 2.75], [SIZE - Q, SIZE - Q, 2.75]];
+const Q = 3.7; export const HOLES: [number, number, number][] = [[Q, Q, 3.2], [SIZE - Q, Q, 3.2], [Q, SIZE - Q, 3.2], [SIZE - Q, SIZE - Q, 3.2]];
 export const WOOD: Field = { W: SIZE, H: SIZE, holes: HOLES, jaws: [], slow: 44, drag: 0.45, e: 0.92, wall: 0.74, rub: 0.93 };
 export const lightOf = (i: number) => i > 0 && i < 10, worthOf = (i: number) => (i === 0 ? 50 : lightOf(i) ? 20 : 10);
 /** Which side of the board a seat has: 0 below, 1 right, 2 above, 3 left. */
@@ -22,8 +22,8 @@ const home = (b: (P | null)[]): P => { const c = SIZE / 2; for (let r = 0; ; r +
 const next = (s: Carrom, t: number) => { do t = (t + 1) % s.n; while (s.out[t]); return t; }, own = (i: number, seat: number) => i > 0 && lightOf(i) === (seat === 0);
 export const ownLeft = (s: Carrom, seat: number) => s.b.filter((p, i) => p && own(i, seat)).length;
 export const carrom: Rules<Carrom, Flick> = {
-  id: "carrom", min: 2, max: 4, opts: [{ key: "free", name: "Play for", values: [[0, "Your colour (2 players)"], [1, "Points"]] }], lasts: (s) => s.l?.ms ?? 0,
-  start: (n, o) => ({ n, out: Array(n).fill(false), b: setup(), t: 0, pts: Array(n).fill(0), free: n > 2 || !!o.free, queen: null, k: 0 }), turn: (s) => [s.t],
+  id: "carrom", min: 2, max: 4, opts: [{ key: "free", name: "Play for", values: [[0, "Your colour (2 players)"], [2, "Your colour, no queen (2 players)"], [1, "Points"]] }], lasts: (s) => s.l?.ms ?? 0,
+  start: (n, o) => { const calm = n === 2 && o.free === 2, b = setup(); if (calm) b[0] = null; return { n, out: Array(n).fill(false), b, t: 0, pts: Array(n).fill(0), free: n > 2 || o.free === 1, queen: calm ? { s: -1, done: true } : null, k: 0 }; }, turn: (s) => [s.t],
   list: (s, seat) => (seat === s.t && !s.won ? [{ x: 0.5, d: spin([SIZE / 2, SIZE / 2 - 1], sideOf(s.n, seat)).map((v) => v - SIZE / 2) as P, p: 500 }] : []),
   play(s, seat, m) {
     if (seat !== s.t || s.won || !m || typeof m !== "object") return bad(); const x = fix(inside(m.x, 0, 1)), from = lay(x, sideOf(s.n, seat)), shot: Flick = { x, d: dir(m.d).map((v) => Math.round(v * 1e6) / 1e6) as P, p: Math.round(inside(m.p, 1, 1000)) }; if (!clear(s.b, from)) return bad("no_room");
@@ -44,7 +44,7 @@ export const carrom: Rules<Carrom, Flick> = {
   over(s) { if (s.won) return { win: s.won, why: s.why! }; const a = s.out.flatMap((o, i) => (o ? [] : [i])); return a.length === 1 ? { win: a, why: "left" } : null; },
   quit(s, seat) { const q = { ...s, out: s.out.map((o, i) => o || i === seat), k: s.k + 1 }; delete q.l; if (q.queen && !q.queen.done && q.queen.s === seat) { q.queen = null; q.b = q.b.map((p, i) => (i ? p : home(s.b))); } return s.t === seat && q.out.some((o) => !o) ? { ...q, t: next(q, seat) } : q; },
   bot(s, seat, level, rnd) {
-    const side = sideOf(s.n, seat), shake = [0, 0.12, 0.065, 0.033][level], tries: { m: Flick; v: number }[] = [], goal = s.b.flatMap((p, i) => (p && (s.free || !i || own(i, seat)) ? [i] : [])), xs = Array.from({ length: level === 1 ? 5 : 11 }, (_, i) => i / (level === 1 ? 4 : 10));
+    const side = sideOf(s.n, seat), shake = [0, 0.2, 0.1, 0.045][level], tries: { m: Flick; v: number }[] = [], goal = s.b.flatMap((p, i) => (p && (s.free || !i || own(i, seat)) ? [i] : [])), xs = Array.from({ length: level === 1 ? 5 : 11 }, (_, i) => i / (level === 1 ? 4 : 10));
     for (const x of xs) { const c = lay(x, side); if (!clear(s.b, c)) continue; for (const i of goal) for (const h of HOLES) { const [px, py] = s.b[i]!, hx = h[0] - px, hy = h[1] - py, lh = Math.sqrt(hx * hx + hy * hy) || 1, g: P = [px - (hx / lh) * (PR + SR), py - (hy / lh) * (PR + SR)], ax = g[0] - c[0], ay = g[1] - c[1], la = Math.sqrt(ax * ax + ay * ay) || 1, cut = (ax * hx + ay * hy) / la / lh; if (cut < 0.35 || g[0] < SR || g[1] < SR || g[0] > SIZE - SR || g[1] > SIZE - SR) continue; tries.push({ m: { x: fix(x), d: [ax / la, ay / la], p: Math.round(Math.min(1000, 230 + (la + lh / cut) * 6)) }, v: cut * (1 - (la + lh) / 220) + (i ? 0 : 0.1) }); } }
     tries.sort((a, b) => b.v - a.v); let best: Flick | null = null, top = -1e9; const judge = (m: Flick) => { let q: Carrom; try { q = carrom.play(s, seat, m, rnd); } catch { return -1e9; } if (q.won) return q.won.includes(seat) ? 1000 : -1000; const l = q.l!; if (l.foul) return -50; return s.free ? l.got + (q.queen && !s.queen ? 20 : 0) + (q.t === seat ? 10 : 0) : (ownLeft(s, seat) - ownLeft(q, seat)) * 20 - (ownLeft(s, 1 - seat) - ownLeft(q, 1 - seat)) * 18 + (q.t === seat ? 8 : 0) + (q.queen && !s.queen ? 15 : 0); };
     for (const x of tries.slice(0, [0, 2, 14, 34][level])) { const v = judge(x.m) + x.v; if (v > top) { top = v; best = x.m; } } if (!best || top < 1) for (let k = 0; k < [0, 3, 10, 16][level]; k++) { const x = fix(rnd()), c = lay(x, side), i = goal[Math.floor(rnd() * goal.length)], [px, py] = s.b[i]!, l = Math.sqrt((px - c[0]) * (px - c[0]) + (py - c[1]) * (py - c[1])) || 1, m: Flick = { x, d: [(px - c[0]) / l + (rnd() - 0.5) * 0.1, (py - c[1]) / l + (rnd() - 0.5) * 0.1], p: 400 + Math.floor(rnd() * 500) }, v = judge(m); if (v > top) { top = v; best = m; } }

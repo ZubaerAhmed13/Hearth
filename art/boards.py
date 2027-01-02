@@ -68,42 +68,71 @@ def ship(L):
         if L > 2: gun(.62, -1)
         if L > 3: gun(L - 1.45)
     return shoot(f"ship{L}")
+FLAME = None
+def outline(name, x, y, sc, n=14):
+    """The flame of Hearth as an outline, upright, its middle at x, y."""
+    P = [(0, 1.0), (.10, .72), (.34, .44), (.52, .12), (.56, -.22), (.44, -.58), (.2, -.86), (0, -.93), (-.2, -.86), (-.44, -.58), (-.56, -.22), (-.5, .08), (-.36, .28), (-.26, .1), (-.2, .12), (-.16, .5), (0, 1.0)]
+    return [(x + a * sc, y + b * sc) for a, b in spline([P[0]] + P + [P[-1]], n)]
+def vine(m, along, across, L, B, k, z, side=1, seed=0):
+    """A carved vine: a stem in waves, with a curl and leaves in every bend. `along` and `across` turn places on the strip into places on the table."""
+    at = lambda u, v, h=0: (*[o + along[i] * u + across[i] * v for i, o in enumerate(at.o)], z + h); at.o = (0, 0)
+    def go(o):
+        at.o = o; n = max(1, round(L / (B * 2.05))); w = L / n; A = B * .2
+        stem = [at(L * i / (n * 16), A * math.sin(math.pi * i / 8 / 1 ) * side) for i in range(n * 16 + 1)]; tube(stem, .052 * k, m, [max(.25, min(1, min(i, n * 16 - i) / 5)) for i in range(n * 16 + 1)], 4)
+        for j in range(n * 2):
+            s = (1 if j % 2 == 0 else -1) * side; u0 = w * (j + .5) / 2; r0 = B * .33; cx, cy = u0, -s * B * .11; q = []; T = 2.15 * math.pi
+            for i in range(30): t = i / 29; a = -math.pi * .9 + T * t * 1.25; r = r0 * (1 - t) ** .8 + .05 * r0; q.append(at(cx + r * math.cos(a), cy + s * r * math.sin(a) * -1, .02 * t * k))
+            tube(q, .05 * k, m, [.55 + .6 * math.sin(math.pi * min(1, t / 29 * 1.3)) * .6 for t in range(30)], 3); e = q[-1]; ball(e[0], e[1], e[2], .078 * k, m, (1, 1, .7), 20)
+            for du, dv, ang, ln in ((w * .25, s * B * .30, .9, .30), (-w * .01, s * B * .36, 2.2, .24), (w * .2, -s * B * .36, -.7, .22)):
+                c, d = math.cos(ang * s), math.sin(ang * s); lf = []
+                for i in range(13): t = i / 12; lf.append((t * ln * B, math.sin(math.pi * t ** .8) * ln * B * .30))
+                rim = lf + [(x, -y) for x, y in lf[::-1]]; V = [at(u0 + du + x * c - y * d, dv + x * d + y * c, .02) for x, y in rim]; mid = [at(u0 + du + (i / 12) * ln * B * c, dv + (i / 12) * ln * B * d, .02 + .075 * k * math.sin(math.pi * i / 12)) for i in range(13)]
+                F = [(i, i + 1, 26 + i + 1, 26 + i) for i in range(12)] + [(25 - i, 26 + i, 26 + i + 1, 24 - i) for i in range(12)]; mesh(V + mid, F, m, True)
+    return go
 def pool():
-    W, H, R = 254, 127, 11.5; k = .1; w, h = (W + 2 * R) * k, (H + 2 * R) * k; flat(w, h, 1400, world=.55, exp=-.1); ox = R * k; X = lambda x: ox + x * k; Yy = lambda y: h - ox - y * k
-    wd = wood("#7d4524", "#431f0e", .5, (1, 9, 1), .26, .8, seed=2); cloth = mat("#0f7f86", .96, bump=.35, bscale=45); cu = mat("#0c6e75", .9, bump=.25, bscale=45); HO = [(-1.8, -1.8, 7.6), (W + 1.8, -1.8, 7.6), (-1.8, H + 1.8, 7.6), (W + 1.8, H + 1.8, 7.6), (W / 2, -4.2, 6.9), (W / 2, H + 4.2, 6.9)]
-    plate(rrect(.03, .03, w - .06, h - .06, 1.0), .75, wd, .1, 0, [rrect(X(-4.6), Yy(H + 4.6), (W + 9.2) * k, (H + 9.2) * k, .25)]); box(X(W / 2), Yy(H / 2), .05, (W + 10) * k, (H + 10) * k, .3, cloth, 0)
+    W, H, R = 254, 127, 14; k = .1; w, h = (W + 2 * R) * k, (H + 2 * R) * k; flat(w, h, 1700, world=.6, exp=-.05, key=(-.5, .85, 1.0)); ox = R * k; X = lambda x: ox + x * k; Yy = lambda y: h - ox - y * k
+    wd = wood("#8a4a22", "#54280f", .5, (1, 9, 1), .24, .8, seed=2); low = mat("#3a1c0c", .55, bump=.5, bscale=14); car = mat("#c8813f", .3, coat=.5); cloth = mat("#a88b62", .96, bump=.35, bscale=45); cu = mat("#97794f", .9, bump=.25, bscale=45); HO = [(-1.8, -1.8, 7.9), (W + 1.8, -1.8, 7.9), (-1.8, H + 1.8, 7.9), (W + 1.8, H + 1.8, 7.9), (W / 2, -4.2, 7.1), (W / 2, H + 4.2, 7.1)]
+    plate(rrect(.03, .03, w - .06, h - .06, 1.25), .75, wd, .1, 0, [rrect(X(-4.8), Yy(H + 4.8), (W + 9.6) * k, (H + 9.6) * k, .25)]); box(X(W / 2), Yy(H / 2), .05, (W + 10) * k, (H + 10) * k, .3, cloth, 0)
+    plate(outline("f", X(W * .25) + 2.2, Yy(H / 2), 2.9), .004, mat("#8f744d", .96, bump=.35, bscale=45), .0005, .2); plate(outline("f", X(W * .25) + 2.2, Yy(H / 2) - 1.0, 1.45), .004, cloth, .0005, .2045)
     def cush(p): plate([(X(a), Yy(b)) for a, b in p], .42, cu, .07, .18)
-    C, S, d = 12.6, 8.2, 4.4; o = 6.2
+    C, S, d = 12.6, 8.2, 4.6; o = 6.2
     for a, b in ((C, W / 2 - S), (W / 2 + S, W - C)):
         l = o if a == C else 2.2; r = 2.2 if a == C else o; cush([(a, 0), (b, 0), (b + r, -d), (a - l, -d)]); cush([(a - l, H + d), (b + r, H + d), (b, H), (a, H)])
-    cush([(-d, C - o), (0, C), (0, H - C), (-d, H - C + o)][::1]); cush([(W, C), (W + d, C - o), (W + d, H - C + o), (W, H - C)][::1])
-    lea = mat("#1d1410", .45, coat=.4); blk = mat("#000000", 1)
-    for x, y, r in HO: torus(X(x), Yy(y), .78, r * k + .06, .1, lea).scale = (1, 1, .7); cyl(X(x), Yy(y), .5, r * k + .03, .62, blk)
-    pe = mat("#fff1d2", .15, coat=1)
+    cush([(-d, C - o), (0, C), (0, H - C), (-d, H - C + o)]); cush([(W, C), (W + d, C - o), (W + d, H - C + o), (W, H - C)])
+    lea = mat("#2a1710", .4, coat=.5); blk = mat("#140403", 1); brass = mat("#d9a24a", .25, metal=1)
+    for x, y, r in HO: torus(X(x), Yy(y), .78, r * k + .08, .13, lea).scale = (1, 1, .7); cyl(X(x), Yy(y), .5, r * k + .03, .62, blk)
+    b0, b1 = 5.7, 13.0; B = (b1 - b0) * k; mid = (b0 + b1) / 2
+    def strip(x1, y1, x2, y2, al, ac): # a hollow band with a brass edge, and the vine in it
+        xa, xb = sorted((X(x1), X(x2))); ya, yb = sorted((Yy(y1), Yy(y2))); plate(rrect(xa, ya, xb - xa, yb - ya, .2), .02, low, .002, .735); plate(rrect(xa - .03, ya - .03, xb - xa + .06, yb - ya + .06, .22), .05, brass, .012, .735, [rrect(xa + .02, ya + .02, xb - xa - .04, yb - ya - .04, .19)])
+        long = xb - xa > yb - ya; L = (xb - xa if long else yb - ya) - .24; o = (xa + .12, (ya + yb) / 2) if long else ((xa + xb) / 2, ya + .12); vine(car, (1, 0) if long else (0, 1), (0, 1) if long else (-1, 0), L, B, 1.15, .775, 1 if al else -1)(o)
+    for i, (a, b) in enumerate(((13.5, W / 2 - 13), (W / 2 + 13, W - 13.5))): strip(a, -b0, b, -b1, i, 0); strip(a, H + b0, b, H + b1, 1 - i, 0)
+    strip(-b0, 13.5, -b1, H - 13.5, 1, 1); strip(W + b0, 13.5, W + b1, H - 13.5, 0, 1); pe = mat("#fff4da", .12, coat=1)
     for i in (1, 2, 3, 5, 6, 7):
-        for y in (-8.4, H + 8.4): plate([(X(W * i / 8) + a, Yy(y) + b) for a, b in ((.16, 0), (0, .1), (-.16, 0), (0, -.1))], .03, pe, .004, .74)
+        for y in (-mid, H + mid): cyl(X(W * i / 8), Yy(y), .8, .17, .1, brass); ball(X(W * i / 8), Yy(y), .84, .115, pe, (1, 1, .5), 32)
     for i in (1, 2, 3):
-        for x in (-8.4, W + 8.4): plate([(X(x) + a, Yy(H * i / 4) + b) for a, b in ((.1, 0), (0, .16), (-.1, 0), (0, -.16))], .03, pe, .004, .74)
+        for x in (-mid, W + mid): cyl(X(x), Yy(H * i / 4), .8, .17, .1, brass); ball(X(x), Yy(H * i / 4), .84, .115, pe, (1, 1, .5), 32)
     return shoot("pool")
 def carrom():
-    S, F = 74, 6.4; k = .1; w = (S + 2 * F) * k; flat(w, w, 1100, world=.6); fr = wood("#5d3120", "#2a120a", .9, (1, 9, 1), .25, .85, seed=9); fr2 = wood("#5d3120", "#2a120a", .9, (9, 1, 1), .25, .85, seed=10); face = wood("#f8d79a", "#e6b76c", .45, (1, 9, 1), .18, .9, seed=4, grainbump=.01); P = lambda x, y: ((x + F) * k, w - (y + F) * k); H = [(3.1, 3.1), (S - 3.1, 3.1), (3.1, S - 3.1), (S - 3.1, S - 3.1)]
-    plate([(a, b) for a, b in rrect(F * k - .02, F * k - .02, S * k + .04, S * k + .04, .02)], .3, face, .002, 0, [circle(*P(*h), .303) for h in H]); box(w / 2, w / 2, -.2, w - .2, w - .2, .1, mat("#050303", 1), 0)
-    f = F * k
-    plate(rrect(.03, .03, w - .06, w - .06, .5), .64, fr, .09, 0, [rrect(f - .01, f - .01, w - 2 * f + .02, w - 2 * f + .02, .05)])
-    net = mat("#1a1210", .9)
-    for h in H: cyl(*P(*h), .02, .30, .1, net); torus(*P(*h), .295, .305, .02, mat("#3a1d0d", .4))
-    ink = mat("#2a130a", .5, coat=.5); red = mat("#b81c2c", .4, coat=.6); z = .3; t = .028
-    def line(a, b, wd=t): (x1, y1), (x2, y2) = P(*a), P(*b); L = math.hypot(x2 - x1, y2 - y1); box((x1 + x2) / 2, (y1 + y2) / 2, z, L, wd, .006, ink, 0).rotation_euler = (0, 0, math.atan2(y2 - y1, x2 - x1))
-    def ring(c, r, m=ink, wd=t, a0=0, a1=2 * math.pi): n = 80; o = [(c[0] + (r * k + wd / 2) * math.cos(a0 + (a1 - a0) * i / n), c[1] + (r * k + wd / 2) * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]; q = [(c[0] + (r * k - wd / 2) * math.cos(a0 + (a1 - a0) * i / n), c[1] + (r * k - wd / 2) * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]; V = [(*p, z + .003) for p in o + q]; mesh(V, [(i, i + 1, n + 2 + i, n + 1 + i) for i in range(n)], m)
-    LI, SR, E = 11.5, 2.15, 15; rot = lambda p, r: p if r == 0 else rot((S - p[1], p[0]), r - 1)
+    S, F = 74, 2.5; k = .1; w = (S + 2 * F) * k; flat(w, w, 1200, world=.7, key=(-.5, .8, 1.1)); fr = wood("#3d2013", "#1d0d06", .9, (1, 9, 1), .25, .85, seed=9); face = wood("#c98f54", "#a86c38", .42, (1, 8, 1), .24, .8, seed=4, grainbump=.01); P = lambda x, y: ((x + F) * k, w - (y + F) * k); Q = 3.7; H = [(Q, Q), (S - Q, Q), (Q, S - Q), (S - Q, S - Q)]
+    plate(rrect(F * k - .02, F * k - .02, S * k + .04, S * k + .04, .30), .3, face, .002, 0, [circle(*P(*h), .355) for h in H]); box(w / 2, w / 2, -.2, w - .5, w - .5, .1, mat("#050303", 1), 0)
+    f = F * k; plate(rrect(.03, .03, w - .06, w - .06, .62), .58, fr, .07, 0, [rrect(f - .01, f - .01, w - 2 * f + .02, w - 2 * f + .02, .34)])
+    net = mat("#15100f", .9)
+    for h in H:
+        cyl(*P(*h), .02, .355, .1, net); torus(*P(*h), .295, .358, .022, mat("#2a150a", .4))
+        for i in range(8): a = i * math.pi / 8; c = P(*h); box(c[0], c[1], .075, .7, .012, .006, mat("#3a302c", .9), 0).rotation_euler = (0, 0, a)
+    ink = mat("#4a2210", .5, coat=.4); red = mat("#b4301f", .45, coat=.4); pale = mat("#dca768", .4, coat=.5); z = .3; t = .03
+    def line(a, b, wd=t, m=ink): (x1, y1), (x2, y2) = P(*a), P(*b); L = math.hypot(x2 - x1, y2 - y1); box((x1 + x2) / 2, (y1 + y2) / 2, z, L, wd, .006, m, 0).rotation_euler = (0, 0, math.atan2(y2 - y1, x2 - x1))
+    def ring(c, r, m=ink, wd=t, a0=0, a1=2 * math.pi, up=0): n = 96; o = [(c[0] + (r * k + wd / 2) * math.cos(a0 + (a1 - a0) * i / n), c[1] + (r * k + wd / 2) * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]; q = [(c[0] + (r * k - wd / 2) * math.cos(a0 + (a1 - a0) * i / n), c[1] + (r * k - wd / 2) * math.sin(a0 + (a1 - a0) * i / n)) for i in range(n + 1)]; V = [(*p, z + .003 + up) for p in o + q]; mesh(V, [(i, i + 1, n + 2 + i, n + 1 + i) for i in range(n)], m)
+    LI, SR, E = 11.5, 2.6, 16; rot = lambda p, r: p if r == 0 else rot((S - p[1], p[0]), r - 1)
     for r in range(4):
-        line(rot((E, S - LI - SR), r), rot((S - E, S - LI - SR), r), .05); line(rot((E, S - LI + SR), r), rot((S - E, S - LI + SR), r), .022)
-        for x in (E, S - E): c = P(*rot((x, S - LI), r)); cyl(*c, z, SR * k * .74, .007, red); ring(c, SR)
-        line(rot((7.5, 7.5), r), rot((23.4, 23.4), r), .022); c = P(*rot((24.9, 24.9), r)); a = {0: 135, 1: 45, 2: 315, 3: 225}[r]; ring(c, 2.2, ink, .022, math.radians(a + 35), math.radians(a + 325))
-        q = [P(*rot(p, r)) for p in ((6.5, 6.5), (9.4, 7.7), (8.4, 8.4), (7.7, 9.4))]; V = [(*p, z + .004) for p in q]; mesh(V, [(0, 1, 2, 3)], ink)
-    c = (w / 2, w / 2); ring(c, 8.6, ink, .05); ring(c, 7.9, ink, .02); cyl(*c, z + .002, .165, .008, red); ring(c, 2.2, ink, .02)
-    for i in range(8): # petals
-        a = i * math.pi / 4; q = [(2.5, 0), (4.3, 1.05), (7.5, 0), (4.3, -1.05)]; V = [(c[0] + (x * math.cos(a) - y * math.sin(a)) * k, c[1] + (x * math.sin(a) + y * math.cos(a)) * k, z + .004) for x, y in q]; mesh(V, [(0, 3, 2, 1)], red if i % 2 == 0 else ink)
+        x1, y1 = P(*rot((E, S - LI - SR), r)); x2, y2 = P(*rot((S - E, S - LI + SR), r)); xa, xb = sorted((x1, x2)); ya, yb = sorted((y1, y2)); box((xa + xb) / 2, (ya + yb) / 2, z - .0035, xb - xa, yb - ya, .01, pale, 0)
+        line(rot((E, S - LI - SR), r), rot((S - E, S - LI - SR), r), .034); line(rot((E, S - LI + SR), r), rot((S - E, S - LI + SR), r), .055)
+        for x in (E, S - E): c = P(*rot((x, S - LI), r)); cyl(*c, z, SR * k, .008, pale); cyl(*c, z + .002, SR * k * .76, .008, red); ring(c, SR, ink, .034, up=.002)
+        line(rot((8.5, 8.5), r), rot((21.4, 21.4), r), .022); c = P(*rot((22.6, 22.6), r)); a = {0: 135, 1: 45, 2: 315, 3: 225}[r]; ring(c, 2.5, ink, .024, math.radians(a + 35), math.radians(a + 325))
+        q = [P(*rot(p, r)) for p in ((7.6, 7.6), (10.6, 8.9), (9.6, 9.6), (8.9, 10.6))]; V = [(*p, z + .004) for p in q]; mesh(V, [(0, 1, 2, 3)], ink)
+    c = (w / 2, w / 2); ring(c, 12.6, ink, .05); ring(c, 11.8, ink, .018)
+    for i in range(12): a = i * math.pi / 6; q = [(5.2, 0), (7.6, 1.25), (11.2, 0), (7.6, -1.25)]; V = [(c[0] + (x * math.cos(a) - y * math.sin(a)) * k, c[1] + (x * math.sin(a) + y * math.cos(a)) * k, z + .004) for x, y in q]; mesh(V, [(0, 3, 2, 1)], red if i % 2 == 0 else ink)
+    ring(c, 4.6, ink, .024); cyl(*c, z + .001, .215, .008, red); ring(c, 2.15, ink, .02, up=.004)
     return shoot("carrom")
 def pin():
     s = fresh(200, 440, 64, -.05, "AgX - Medium High Contrast"); lights(1.5, (-4, -7, 5), 3); S = [(0, 2.6), (1.5, 3.1), (6, 4.6), (11.5, 6.05), (17, 5.3), (22, 3.5), (25.5, 2.35), (28.5, 2.5), (32.5, 3.25), (36, 2.75), (38.2, 1.4), (39, .01)]; k = .05
