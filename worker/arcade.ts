@@ -24,6 +24,8 @@ export class Arcade extends DurableObject<Env> {
       create table if not exists stats(uid text not null, game text not null, played integer not null default 0, won integer not null default 0, drawn integer not null default 0, elo integer not null default 1000, pts integer not null default 0, run integer not null default 0, top integer not null default 0, primary key(uid, game));
       create table if not exists solo(uid text not null, game text not null, level integer not null, won integer not null default 0, lost integer not null default 0, primary key(uid, game, level));
       create table if not exists badges(uid text not null, badge text not null, at integer not null, primary key(uid, badge));
+      create table if not exists cups(id text primary key, name text not null, game text not null, host text, by text not null, open integer not null, phase text not null, size integer not null, at integer, people text not null, seen integer not null);
+      create table if not exists at_cup(id text not null, uid text not null, primary key(uid, id));
       create table if not exists passes(code text primary key, uid text not null, name text not null, until integer not null);`);
   }
 
@@ -40,7 +42,19 @@ export class Arcade extends DurableObject<Env> {
   lobby(uid: string, sees: string[]) {
     const ok = new Set([uid, ...sees]), mine = this.sql.exec<any>("select t.* from tables t join at_table a on a.id=t.id where a.uid=? and t.phase<>'over' order by t.seen desc limit 30", uid).toArray();
     const open = this.sql.exec<any>("select * from tables where open=1 and phase='lobby' and seen>? order by seen desc limit 60", Date.now() - DAY).toArray().filter((x) => !mine.some((m) => m.id === x.id) && this.fits(x, ok));
-    return { mine: mine.map((x) => this.row(x)), open: open.map((x) => this.row(x)) };
+    const cups = this.sql.exec<any>("select c.*, 1 mine from cups c join at_cup a on a.id=c.id where a.uid=? and (c.phase<>'over' or c.seen>?) order by c.seen desc limit 30", uid, Date.now() - 7 * DAY).toArray(), others = this.sql.exec<any>("select *, 0 mine from cups where open=1 and phase<>'over' order by seen desc limit 60").toArray().filter((x) => !cups.some((c) => c.id === x.id) && ok.has(x.host) && (JSON.parse(x.people) as Who[]).every((y) => !y.uid || ok.has(y.uid)));
+    return { mine: mine.map((x) => this.row(x)), open: open.map((x) => this.row(x)), cups: [...cups, ...others].map((x) => this.cupRow(x)) };
+  }
+  private cupRow(x: any) { return { id: x.id, name: x.name, game: x.game, by: x.by, phase: x.phase, size: x.size, n: (JSON.parse(x.people) as Who[]).length, at: x.at, mine: !!x.mine }; }
+  /** Open tournaments of one member, for the people with that member's guest link. */
+  cupsOf(uid: string) { return this.sql.exec<any>("select *, 0 mine from cups where host=? and open=1 and phase<>'over' order by seen desc limit 20", uid).toArray().map((x) => this.cupRow(x)); }
+  cupPut(c: { id: string; name: string; game: string; host: string | null; by: string; open: boolean; phase: string; size: number; at: number | null; people: Who[] }) { this.sql.exec("insert or replace into cups(id,name,game,host,by,open,phase,size,at,people,seen) values(?,?,?,?,?,?,?,?,?,?,?)", c.id, c.name, c.game, c.host, c.by, +c.open, c.phase, c.size, c.at, JSON.stringify(c.people), Date.now()); this.sql.exec("delete from at_cup where id=?", c.id); for (const u of new Set([...c.people.map((p) => p.uid), c.host])) if (u) this.sql.exec("insert or ignore into at_cup(id,uid) values(?,?)", c.id, u); }
+  cupDrop(id: string) { this.sql.exec("delete from cups where id=?", id); this.sql.exec("delete from at_cup where id=?", id); }
+  cupMany(uid: string) { return this.sql.exec<{ c: number }>("select count(*) c from cups where host=? and phase<>'over'", uid).one().c; }
+  /** A tournament is over. With four people or more, of whom at least two have an account, it brings points: 20 for the winner, 10 for the second. */
+  cupDone(m: Match, places: number[]) {
+    const id = rid(8), members = m.people.filter((p) => p.uid).length, counts = m.people.length >= 4 && members >= 2 && m.moves >= 3; if (members) this.sql.exec("insert into matches(id,game,at,data) values(?,?,?,?)", id, m.game, m.at, JSON.stringify({ ...m, rated: counts, people: m.people.slice(0, 32) }));
+    m.people.forEach((p, i) => { if (!p.uid) return; const pts = counts ? (places[i] === 1 ? 20 : places[i] === 2 ? 10 : 0) : 0; this.sql.exec("insert or replace into played(uid,id,at,game,res,pts) values(?,?,?,?,?,?)", p.uid, id, Date.now(), m.game, places[i] === 1 ? "win" : "loss", pts); if (pts) this.sql.exec("insert into stats(uid,game,pts) values(?,?,?) on conflict(uid,game) do update set pts=pts+excluded.pts", p.uid, m.game, pts); const give = (b: string) => this.sql.exec("insert or ignore into badges(uid,badge,at) values(?,?,?)", p.uid!, b, Date.now()); if (m.people.length >= 3 && m.moves >= 2) { if (places[i] === 1) { give("cup1"); if (this.sql.exec<{ c: number }>("select count(*) c from played p join matches m on m.id=p.id where p.uid=? and p.res='win' and json_extract(m.data,'$.why')='cup'", p.uid).one().c >= 3) give("cup3"); } else if (places[i] <= 3) give("podium"); } });
   }
   private fits(x: any, ok: Set<string>) { const p = JSON.parse(x.people) as Who[]; return p.length < x.seats && (!x.host || ok.has(x.host)) && p.every((y) => !y.uid || ok.has(y.uid)); }
   many(uid: string) { return this.sql.exec<{ c: number }>("select count(*) c from tables where host=? and phase<>'over'", uid).one().c; }
@@ -90,5 +104,7 @@ export class Arcade extends DurableObject<Env> {
   gone(uid: string) {
     for (const x of this.sql.exec<{ id: string; data: string }>("select m.id, m.data from matches m join played p on p.id=m.id where p.uid=?", uid).toArray()) { const m = JSON.parse(x.data) as Match; for (const p of m.people) if (p.uid === uid) { delete p.uid; p.name = "Deleted account"; } this.sql.exec("update matches set data=? where id=?", JSON.stringify(m), x.id); }
     const t = this.sql.exec<{ id: string }>("select id from tables where host=?", uid).toArray().map((x) => x.id); for (const k of ["stats", "solo", "badges", "passes", "played", "at_table"]) this.sql.exec(`delete from ${k} where uid=?`, uid); return t;
+  }
+  cupsWith(uid: string) { return this.sql.exec<{ id: string }>("select id from at_cup where uid=?", uid).toArray().map((x) => x.id);
   }
 }

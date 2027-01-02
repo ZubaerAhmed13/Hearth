@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { type Chat, type Msg, closeFolder, closeToast, deleteChats, get, guard, nameOf, openChat, openFolder, other, photo, pick, setChats, startDirect, title, toast, unpick, useStore } from "../lib/store";
 import { rpc } from "../lib/api";
 import type { List } from "../lib/look";
+import { CallsPane, type CallsState } from "./Calls";
 import { AddToList, ListEdit, SetPin, Unlock } from "./Personal";
 import { Ticks, preview, tickOf } from "./Bubble";
 import { Act, Actions, Avatar, Icon, IconBtn, Item, Pop, Sheet, useHold, when } from "./bits";
@@ -37,10 +38,10 @@ export function DeleteChats({ ids, onClose }: { ids: string[]; onClose: () => vo
 }
 
 type Show = "all" | "unread" | "fav" | "group" | string;
-export function ChatList({ hidden, onNew, onFind, onPeople }: { hidden: boolean; onNew: () => void; onFind: () => void; onPeople: () => void }) {
+export function ChatList({ hidden, calls, side, setSide, onNew, onFind, onPeople }: { hidden: boolean; calls: CallsState; side: "chats" | "calls"; setSide: (s: "chats" | "calls") => void; onNew: () => void; onFind: () => void; onPeople: () => void }) {
   const chats = useStore((s) => s.chats), active = useStore((s) => s.active), live = useStore((s) => s.live), me = useStore((s) => s.members[s.me]), pend = useStore((s) => s.pending), alone = useStore((s) => Object.keys(s.members).length < 2);
   const circles = useStore((s) => s.circles), members = useStore((s) => s.members), plus = useStore((s) => s.plus), lists = useStore((s) => s.prefs.lists), sel = useStore((s) => (s.sel?.kind === "chat" ? s.sel.ids : null)), folder = useStore((s) => s.folder), open = useStore((s) => s.unlocked), pin = useStore((s) => s.prefs.pin);
-  const [q, setQ] = useState(""), [slow, setSlow] = useState(false), [show, setShow] = useState<Show>("all"), [menu, setMenu] = useState<{ ids: string[]; x: number; y: number; more?: boolean } | null>(null), [del, setDel] = useState<string[] | null>(null), [add, setAdd] = useState<string[] | null>(null), [edit, setEdit] = useState<List | "new" | null>(null), [setpin, setSetpin] = useState<string[] | null>(null), [tip, setTip] = useState(() => { try { return !localStorage.getItem("tip-hold"); } catch { return false; } });
+  const [q, setQ] = useState(""), [ring1, setRing1] = useState(false), [slow, setSlow] = useState(false), [show, setShow] = useState<Show>("all"), [menu, setMenu] = useState<{ ids: string[]; x: number; y: number; more?: boolean } | null>(null), [del, setDel] = useState<string[] | null>(null), [add, setAdd] = useState<string[] | null>(null), [edit, setEdit] = useState<List | "new" | null>(null), [setpin, setSetpin] = useState<string[] | null>(null), [tip, setTip] = useState(() => { try { return !localStorage.getItem("tip-hold"); } catch { return false; } });
   useEffect(() => { if (live) return setSlow(false); const t = setTimeout(() => setSlow(true), 3000); return () => clearTimeout(t); }, [live]);
   const noTip = () => { setTip(false); try { localStorage.setItem("tip-hold", "1"); } catch { /* private mode */ } };
   useEffect(() => { if (sel || menu) noTip(); }, [!!sel, !!menu]);
@@ -66,9 +67,9 @@ export function ChatList({ hidden, onNew, onFind, onPeople }: { hidden: boolean;
     <section className="side" aria-label="Chats" hidden={hidden}>
       {sel ? <header className="ph pickh"><IconBtn n="close" label="Cancel" onClick={unpick} /><h1>{sel.length} selected</h1><button className="lnk" onClick={() => list.forEach((c) => !sel.includes(c.id) && pick("chat", c.id))}>Select all</button></header>
         : folder ? <header className="ph pickh"><IconBtn n="back" label="Back to chats" onClick={closeFolder} /><h1>{folder === "archived" ? "Archived" : "Locked chats"}</h1></header>
-        : <header className="ph"><h1>Chats</h1><IconBtn n="write" label="New chat" className="sunb" onClick={onNew} /></header>}
+        : <header className="ph"><div className="two" role="tablist" aria-label="Chats or calls">{(["chats", "calls"] as const).map((k) => <button key={k} role="tab" aria-selected={side === k} onClick={() => setSide(k)}>{k === "chats" ? "Chats" : "Calls"}{k === "calls" && calls.missed > 0 && <span className="badge" aria-label={`${calls.missed} missed`}>{calls.missed}</span>}</button>)}</div>{side === "calls" ? <IconBtn n="callnew" label="New call" className="sunb" onClick={() => setRing1(true)} /> : <IconBtn n="write" label="New chat" className="sunb" onClick={onNew} />}</header>}
       {slow && <div className="offline" role="status">No live connection. Your messages will be sent when it is back.</div>}
-      <div className="list">
+      {side === "calls" && !sel && !folder ? <CallsPane {...calls} pick={ring1} setPick={setRing1} /> : <div className="list">
         {!folder && <>
           {all.length > 0 && <div className="sb"><Icon n="search" s={19} /><input placeholder="Search chats" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search chats" /><button className="lnk" onClick={onFind}>In messages</button></div>}
           {!q && <Faces />}
@@ -81,7 +82,7 @@ export function ChatList({ hidden, onNew, onFind, onPeople }: { hidden: boolean;
         {!list.length && folder && <p className="note">{folder === "archived" ? "No archived chats." : "No locked chats."}</p>}
         {!list.length && !folder && main.length > 0 && <p className="note">{q ? "No chat with that name." : show === "unread" ? "You're all caught up." : show === "group" ? "No groups yet." : "No chats in here yet."}</p>}
         {!all.length && <div className="empty"><div className="trio" aria-hidden="true"><Avatar id="c" name="A" size={70} /><Avatar id="e" name="B" size={92} /><Avatar id="g" name="C" size={70} /></div><h2>{alone ? "Bring your people in" : "Say hello to someone"}</h2><p>{alone ? (me.owner ? "Hearth is empty until you invite someone. Send them a link and start talking." : "Nobody else is here yet.") : "Pick a person or make a group."}</p>{alone && me.owner ? <button className="btn dark big" onClick={onPeople}><Icon n="invite" w="fill" />Invite people</button> : !alone && <button className="btn dark big" onClick={onNew}>Start a chat</button>}</div>}
-      </div>
+      </div>}
       {sel && <Actions label="What to do with these chats"><Act n={every(sel, "pinned") ? "unpin" : "pin"} t={every(sel, "pinned") ? "Unpin" : "Pin"} go={() => flip(sel, "pinned")} /><Act n={every(sel, "muted") ? "bell" : "mute"} t={every(sel, "muted") ? "Unmute" : "Mute"} go={() => flip(sel, "muted")} /><Act n={every(sel, "archived") ? "unarchive" : "archive"} t={every(sel, "archived") ? "Restore" : "Archive"} go={() => archive(sel)} /><Act n="trash" t="Delete" red go={() => setDel(sel)} /><Act n="dots" w="bold" t="More" go={(at) => setMenu({ ids: sel, x: at.x, y: at.y - 250, more: true })} /></Actions>}
       {menu && <Pop x={menu.x} y={menu.y} close={() => setMenu(null)} label="Chat options"><More ids={menu.ids} full={!menu.more} /></Pop>}
       {del && <DeleteChats ids={del} onClose={() => { setDel(null); unpick(); }} />}

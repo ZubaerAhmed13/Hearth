@@ -8,7 +8,7 @@ import { Approve, CodeDoor, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
 import { NewChat } from "./ui/Info";
 import { FilesPage, SharePage, YouPage } from "./ui/Settings";
-import { CallsPage, useCalls } from "./ui/Calls";
+import { useCalls } from "./ui/Calls";
 import { MeetCard, MeetingsPage } from "./ui/Meetings";
 import { ChatList } from "./ui/ChatList";
 import { Unlock } from "./ui/Personal";
@@ -20,7 +20,7 @@ const MeetPage = lazy(() => import("./meet/Meet").then((m) => ({ default: m.Meet
 
 const GamesPage = lazy(() => import("./games/Games").then((m) => ({ default: m.GamesPage }))), GameHost = lazy(() => import("./games/Games").then((m) => ({ default: m.GameHost }))), GameCard = lazy(() => import("./games/Games").then((m) => ({ default: m.GameCard }))), TableDoor = lazy(() => import("./games/Games").then((m) => ({ default: m.TableDoor }))), GuestGames = lazy(() => import("./games/Games").then((m) => ({ default: m.GuestGames })));
 
-const TABS = [["chats", "Chats", "chats"], ["calls", "Calls", "phone"], ["meet", "Meetings", "meet"], ["games", "Games", "game"], ["files", "Files", "folder"], ["you", "You", "person"]] as const;
+const TABS = [["chats", "Chats", "chats"], ["meet", "Meetings", "meet"], ["games", "Games", "game"], ["files", "Files", "folder"], ["you", "You", "person"]] as const;
 type Tab = (typeof TABS)[number][0];
 
 function Calls() {
@@ -34,9 +34,9 @@ function Home() {
   const chats = useStore((s) => s.chats), active = useStore((s) => s.active), me = useStore((s) => s.members[s.me]), alone = useStore((s) => Object.keys(s.members).length < 2), picking = useStore((s) => s.sel?.kind === "chat"), open = useStore((s) => s.unlocked), pin = useStore((s) => s.prefs.pin);
   const members = useStore((s) => s.members); useMemo(() => colourPeople(Object.keys(members)), [members]);
   const [devices, setDevices] = useState(0), [sheet, setSheet] = useState<"" | "new" | "find">(""), [tab, setTab] = useState<Tab>("chats"), [seen, setSeen] = useState<Tab[]>(["chats"]);
-  const go = (t: Tab) => { unpick(); setTab(t); setSeen((s) => (s.includes(t) ? s : [...s, t])); };
+  const go = (t: Tab) => { unpick(); if (t === "chats" && tab === "chats") setSide("chats"); setTab(t); setSeen((s) => (s.includes(t) ? s : [...s, t])); };
   useEffect(() => { if (active) setTab("chats"); }, [active]);
-  const calls = useCalls(tab === "calls"), game = useStore((s) => s.game), called = useStore((s) => !!s.gameCall);
+  const [side, setSide] = useState<"chats" | "calls">("chats"), calls = useCalls(tab === "chats" && side === "calls"), game = useStore((s) => s.game), called = useStore((s) => !!s.gameCall);
   useEffect(() => { if (game && !history.state?.game) history.pushState({ chat: 1, game: 1 }, ""); }, [game]);
   const unread = Object.values(chats).reduce((n, c) => n + (c.muted || c.archived || c.locked ? 0 : c.unread || +!!c.marked), 0), shut = !!active && !!chats[active]?.locked && !!pin && !open;
   useEffect(() => { document.title = unread ? `(${unread}) Hearth` : "Hearth"; (navigator as any)[unread ? "setAppBadge" : "clearAppBadge"]?.(unread || undefined)?.catch?.(() => {}); }, [unread]);
@@ -45,10 +45,9 @@ function Home() {
   useEffect(() => { addEventListener("popstate", goBack); return () => removeEventListener("popstate", goBack); }, []);
   return (
     <div className={`app ${active && tab === "chats" ? "has" : ""} ${picking ? "picking" : ""} ${game ? "playing" : ""} t-${tab}`}>
-      <nav className="tabs" aria-label="Main">{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}><span className="ti">{k === "you" ? <Avatar id={me.id} name={me.name} src={me.avatar} size={27} /> : <Icon n={n} s={25} w={tab === k ? "fill" : "regular"} />}{k === "chats" && unread > 0 && <span className="badge">{unread > 99 ? "99+" : unread}</span>}{k === "calls" && calls.missed > 0 && <span className="badge">{calls.missed}</span>}</span><span>{l}</span></button>)}</nav>
-      <ChatList hidden={tab !== "chats"} onNew={() => setSheet("new")} onFind={() => setSheet("find")} onPeople={() => go("you")} />
+      <nav className="tabs" aria-label="Main">{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}><span className="ti">{k === "you" ? <Avatar id={me.id} name={me.name} src={me.avatar} size={27} /> : <Icon n={n} s={25} w={tab === k ? "fill" : "regular"} />}{k === "chats" && unread + calls.missed > 0 && <span className="badge">{unread + calls.missed > 99 ? "99+" : unread + calls.missed}</span>}</span><span>{l}</span></button>)}</nav>
+      <ChatList hidden={tab !== "chats"} calls={calls} side={side} setSide={setSide} onNew={() => setSheet("new")} onFind={() => setSheet("find")} onPeople={() => go("you")} />
       {tab === "chats" && (shut ? <section className="chat blank"><Unlock onBack={() => (history.state?.chat ? history.back() : openChat(null))} /></section> : active ? <ChatView key={active} id={active} /> : <section className="chat blank"><Mark /><h2>{alone ? "Your family's own place to talk" : "Pick a chat"}</h2><p>Private, and only for people you invite.</p></section>)}
-      {tab === "calls" && <div className="pw"><CallsPage {...calls} /></div>}
       {seen.includes("meet") && <div className="pw" hidden={tab !== "meet"}><MeetingsPage /></div>}
       {seen.includes("games") && <div className="pw" hidden={tab !== "games"}><Suspense fallback={null}><GamesPage show={(o) => set({ game: o })} /></Suspense></div>}
       {seen.includes("files") && <div className="pw" hidden={tab !== "files"}><FilesPage /></div>}

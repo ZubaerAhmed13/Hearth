@@ -9,6 +9,7 @@ const info = (m: Msg) => m.file as unknown as CallInfo;
 export const missed = (m: Msg, me: string) => { const f = info(m); return m.sender !== me && !f.in.includes(me) && !f.no.includes(me) && ["missed", "ended"].includes(f.state); };
 const SEEN = () => `calls:${get().me}`, seenId = () => { try { return Number(localStorage.getItem(SEEN())) || 0; } catch { return 0; } };
 
+export type CallsState = ReturnType<typeof useCalls>;
 /** The calls of all chats. Kept up to date by the messages that arrive. */
 export function useCalls(on: boolean) {
   const meets = useStore((s) => s.meets), chats = useStore((s) => s.chats), me = useStore((s) => s.me), [list, setList] = useState<Msg[] | null>(null), [end, setEnd] = useState(false), [seen, setSeen] = useState(seenId);
@@ -19,19 +20,19 @@ export function useCalls(on: boolean) {
   return { list, end, more, missed: on ? 0 : (list ?? []).filter((m) => m.id > seen && missed(m, me) && chats[m.chat] && !chats[m.chat].locked).length };
 }
 
-export function CallsPage({ list, end, more }: { list: Msg[] | null; end: boolean; more: () => void }) {
-  const chats = useStore((s) => s.chats), me = useStore((s) => s.me), busy = useStore((s) => !!s.call), [only, setOnly] = useState(false), [pick, setPick] = useState(false);
+/** The calls, in the same place where the chats are. */
+export function CallsPane({ list, end, more, pick, setPick }: { list: Msg[] | null; end: boolean; more: () => void; pick: boolean; setPick: (v: boolean) => void }) {
+  const chats = useStore((s) => s.chats), me = useStore((s) => s.me), busy = useStore((s) => !!s.call), [only, setOnly] = useState(false);
   // Several calls in a row with the same people take one line.
   const rows = useMemo(() => { const out: { m: Msg; n: number }[] = []; for (const m of list ?? []) { const c = chats[m.chat]; if (!c || c.locked || (only && !missed(m, me))) continue; const o = out[out.length - 1]; if (o && o.m.chat === m.chat && missed(o.m, me) === missed(m, me) && (o.m.sender === me) === (m.sender === me) && new Date(o.m.at).toDateString() === new Date(m.at).toDateString() && info(o.m).state !== "live") o.n++; else out.push({ m, n: 1 }); } return out; }, [list, chats, only, me]);
-  return <main className="page" aria-label="Calls"><div className="page-in"><header className="ph split"><h1>Calls</h1><button className="btn sun" onClick={() => setPick(true)}><Icon n="phone" w="fill" s={20} />New call</button></header>
-    <div className="chips" role="group" aria-label="Show"><button className={`chip ${only ? "" : "on"}`} aria-pressed={!only} onClick={() => setOnly(false)}>All</button><button className={`chip ${only ? "on" : ""}`} aria-pressed={only} onClick={() => setOnly(true)}>Missed</button></div>
-    {!list ? <p className="note">Loading…</p> : !rows.length ? <div className="none1"><Icon n={only ? "callmiss" : "phone"} s={44} /><h2>{only ? "No missed calls" : "No calls yet"}</h2><p>{only ? "You picked up every time." : "Ring someone by voice or video. Calls from your chats show up here too."}</p></div> : <ul className="clog">{rows.map(({ m, n }) => {
+  return <div className="list callsin">{!!list?.length && <div className="chips" role="group" aria-label="Show"><button aria-pressed={!only} onClick={() => setOnly(false)}>All</button><button aria-pressed={only} onClick={() => setOnly(true)}>Missed</button></div>}
+    {!list ? <p className="note">Loading…</p> : !rows.length ? <div className="none1"><Icon n={only ? "callmiss" : "phone"} s={44} /><h2>{only ? "No missed calls" : "No calls yet"}</h2><p>{only ? "You picked up every time." : "Ring someone by voice or video. Calls from your chats show up here too."}</p>{!only && <button className="btn sun" onClick={() => setPick(true)}><Icon n="phone" w="fill" s={20} />Call someone</button>}</div> : <ul className="clog">{rows.map(({ m, n }) => {
       const c = chats[m.chat], f = info(m), own = m.sender === me, miss = missed(m, me), live = f.state === "live" || f.state === "ringing", name = title(c), what = live ? "Going on now" : miss ? "Missed" : own ? (f.state === "ended" ? "Outgoing" : f.state === "declined" ? "Declined" : "No answer") : f.no.includes(me) ? "You declined" : "Incoming";
       return <li key={m.id} className={miss ? "miss" : ""}><button className="cmain" onClick={() => openChat(m.chat)} aria-label={`${name}, ${what}, ${when(m.at)}. Open chat`}><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={name} src={photo(c)} size={48} group={c.kind === "group"} /><span><b>{name}{n > 1 ? ` (${n})` : ""}</b><small><Icon n={miss ? "callmiss" : own ? "callout" : "callin"} s={17} w="bold" />{what}{f.dur ? `, ${clock(f.dur)}` : ""}<i>{when(m.at)}</i></small></span></button>
         {live && c.kind === "group" && !busy ? <button className="btn small sun" onClick={() => openChat(m.chat)}>Open</button> : <><IconBtn n="phone" label={`Voice call to ${name}`} disabled={busy || c.shut} onClick={() => startCall(c.id, false)} /><IconBtn n="video" label={`Video call to ${name}`} disabled={busy || c.shut} onClick={() => startCall(c.id, true)} /></>}</li>; })}</ul>}
     {list && !end && !only && <button className="btn ghost" onClick={more}>Show older calls</button>}
     {pick && <NewCall onClose={() => setPick(false)} />}
-  </div></main>;
+  </div>;
 }
 
 function NewCall({ onClose }: { onClose: () => void }) {

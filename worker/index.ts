@@ -4,10 +4,12 @@ import { DurableObject } from "cloudflare:workers";
 import { type Meeting, type Report, Room, ping, until } from "./room";
 import { type Plan, nextAt } from "../src/meet/when";
 import { type Arcade, arcadeOf } from "./arcade";
+import { type Cup, cupOf, isCup, newCup, newTable, wishCup } from "./cup";
 import { type Table, callOut, setup } from "./table";
 export { Room } from "./room";
 export { Arcade } from "./arcade";
 export { Table } from "./table";
+export { Cup } from "./cup";
 
 export interface Env {
   FILES: R2Bucket;
@@ -15,6 +17,7 @@ export interface Env {
   ROOM: DurableObjectNamespace<Room>;
   TABLE: DurableObjectNamespace<Table>;
   ARCADE: DurableObjectNamespace<Arcade>;
+  CUP: DurableObjectNamespace<Cup>;
   CALLS_APP_ID?: string;
   CALLS_SECRET?: string;
   CALLS_URL?: string; // only for tests
@@ -163,6 +166,7 @@ export class Vault extends DurableObject<Env> {
         const hide = pool === "chat" && f.owner !== m.id;
         return { id: hide ? `~${f.rowid}` : f.id, name: hide ? { image: "Photo", video: "Video", audio: "Voice message" }[f.mime.split("/")[0]] ?? "File" : f.name, size: f.size, mime: f.mime, created: f.created, expires: f.expires, downloads: f.downloads, by: f.owner_name, mine: f.owner === m.id };
       });
+    if (!m.owner) return { links: list("link", "created desc", false) }; // how full everything is, is the manager's business
     return { chat: { used: this.used("chat"), cap: this.caps.chat }, link: { used: this.used("link"), cap: this.caps.link }, writes: { used: t.writes, cap: this.caps.writes }, reads: { used: t.reads, cap: this.caps.reads }, meet: { used: this.meetUsed(), cap: this.caps.meet },
       links: list("link", "created desc", m.owner), big: list("chat", "size desc", m.owner) };
   }
@@ -289,17 +293,18 @@ export async function gamerByToken(t: string, env: Env): Promise<Gamer | null> {
 
 async function games(req: Request, url: URL, p: string[], env: Env, ctx: ExecutionContext): Promise<Response> {
   const arcade = arcadeOf(env), table = (i: string) => env.TABLE.get(env.TABLE.idFromName(i)), good = (i?: string) => !!i && /^[A-Za-z0-9_-]{22}$/.test(i);
-  if (good(p[2]) && p[3] === "ws") { if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400); return table(p[2]).fetch(req); }
-  if (good(p[2]) && !p[3] && req.method === "GET") return reply(await table(p[2]).info());
+  if (good(p[2]) && p[3] === "ws") { if (req.headers.get("upgrade") !== "websocket" || req.headers.get("origin") !== url.origin) return json({ error: "bad_request" }, 400); return isCup(p[2]) ? cupOf(env, p[2]).fetch(req) : table(p[2]).fetch(req); }
+  if (good(p[2]) && !p[3] && req.method === "GET") return isCup(p[2]) ? reply(await cupOf(env, p[2]).info()) : reply(await table(p[2]).info());
   if (p[2] === "pass" && p[3] && req.method === "GET") { const x = /^[0-9a-f]{24}$/.test(p[3]) ? await arcade.passOk(p[3]) : null; return x ? json({ by: x.name, until: x.until }) : json({ error: "not_found" }, 404); }
   const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", me = t ? await gamerByToken(t, env) : null, body = async () => ((await req.json().catch(() => ({}))) ?? {}) as any;
-  const make = async (s: ReturnType<typeof setup>, host: { uid?: string; name: string; avatar?: string | null }) => { const i = id(16); return { id: i, key: await table(i).create(i, s, host) }; };
+  const make = async (s: ReturnType<typeof setup>, host: { uid?: string; name: string; avatar?: string | null }) => { const i = newTable(); return { id: i, key: await table(i).create(i, s, host) }; };
   if (!me) { // a guest with a link that somebody gave them
-    const code = req.headers.get("x-pass") ?? "", x = /^[0-9a-f]{24}$/.test(code) ? await arcade.passOk(code) : null; if (!x) return json({ error: "not_signed_in" }, 401);
+    const code = req.headers.get("x-pass") ?? "", x = /^[0-9a-f]{24}$/.test(code) ? await arcade.passOk(code) : null; if (!x) return json({ error: "not_signed_in" }, 401); if (p[2] === "cups" && req.method === "GET") return json(await arcade.cupsOf(x.uid));
     if (!p[2] && req.method === "POST") { const b = await body(), name = String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 40); if (!name) return json({ error: "bad_name" }, 400); return json(await make({ ...setup(b), open: false }, { name })); } return json({ error: "not_signed_in" }, 401);
   }
   if (!p[2] && req.method === "GET") return json(await arcade.lobby(me.id, me.sees));
   if (!p[2] && req.method === "POST") { if ((await arcade.many(me.id)) >= 20) return json({ error: "too_many_tables" }, 400); return json(await make(setup(await body()), { uid: me.id, name: me.name, avatar: me.avatar })); }
+  if (p[2] === "cups" && req.method === "POST") { if ((await arcade.cupMany(me.id)) >= 10) return json({ error: "too_many_tables" }, 400); const i = newCup(); return json({ id: i, key: await cupOf(env, i).create(i, wishCup(await body()), { uid: me.id, name: me.name, avatar: me.avatar }) }); }
   if (p[2] === "quick" && req.method === "POST") { const b = await body(), s = setup({ ...b, open: true, at: null }), i = await arcade.find(s.game, me.id, me.sees); if (i) return json({ id: i, found: true }); if ((await arcade.many(me.id)) >= 20) return json({ error: "too_many_tables" }, 400); return json(await make(s, { uid: me.id, name: me.name, avatar: me.avatar })); }
   if (p[2] === "ping" && good(p[3]) && req.method === "POST") { ctx.waitUntil(callOut(p[3], env)); return json({ ok: true }); }
   if (p[2] === "board" && req.method === "GET") return json(await arcade.board(me.id, me.sees, url.searchParams.get("g") ?? "", Number(url.searchParams.get("d")) || 0));
@@ -396,6 +401,7 @@ export default {
         const b = (await req.json()) as any;
         if (!Array.isArray(b.keep)) return json({ error: "bad_request" }, 400);
         for (const [t, x] of seen) if (x.m.id === p[2]) seen.delete(t); for (const [t, x] of gamers) if (x.g.id === p[2]) gamers.delete(t);
+        for (const i of await arcadeOf(env).cupsWith(p[2])) await cupOf(env, i).forget(p[2]);
         for (const i of await arcadeOf(env).gone(p[2])) await env.TABLE.get(env.TABLE.idFromName(i)).close();
         return json(await vault.removeOwner(p[2], b.keep.map(String)));
       }

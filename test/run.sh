@@ -14,4 +14,4 @@ rm -rf test/.wrangler
 setsid node test/fake-supabase.ts > /tmp/fake.log 2>&1 & echo $! > /tmp/hearth.pids
 setsid node test/fake-sfu.ts > /tmp/sfu.log 2>&1 & echo $! >> /tmp/hearth.pids
 setsid npx wrangler dev -c test/wrangler.test.json --port 8787 --ip 127.0.0.1 > /tmp/wrangler.log 2>&1 & echo $! >> /tmp/hearth.pids
-for i in {1..40}; do curl -s --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:9999/_pushes && curl -s --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:8787/ && break; sleep 1; done; tail -3 /tmp/wrangler.log; cat /tmp/fake.log
+for i in {1..40}; do curl -s -m 4 --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:9999/_pushes && curl -s -m 4 --noproxy localhost,127.0.0.1 -o /dev/null http://127.0.0.1:8787/ && break; sleep 1; done; tail -3 /tmp/wrangler.log; cat /tmp/fake.log

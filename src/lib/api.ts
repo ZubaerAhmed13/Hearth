@@ -21,7 +21,7 @@ const WORDS: Record<string, string> = {
   username_taken: "That username is taken. Try another one.",
   too_late: "Messages can only be edited for one hour.",
   last_admin: "Make someone else an admin first.",
-  chat_full: "Chat storage is full. Delete some photos or videos in Settings, Storage.",
+  chat_full: "There is no space for more files right now. The manager of Hearth can free some up.",
   link_full: "There isn't enough free space for this file. Delete an older shared file, or wait until one expires.",
   month_full: "This month's free storage allowance is used up. Files work again on the 1st.",
   meet_full: "The free meeting time for this month is used up. Meetings work again on the 1st.",
