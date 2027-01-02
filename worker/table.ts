@@ -87,7 +87,7 @@ export class Table extends DurableObject<Env> {
     if (turned) l = [...l.slice(1), l[0]]; // everybody gets to start
     const now = Date.now(); this.kv.put("m", { ...m, at: null, round: m.round + 1, seats: l.length, expires: now + 14 * DAY }); this.p = { phase: "play", chairs: l, s: g.start(l.length, m.opts, rnd), n: this.p.n + 1, n0: this.p.n + 1, from: now, until: null, over: null }; this.ticking(); this.tell(); await this.list(); await this.plan();
   }
-  private ticking() { const m = this.meta()!, on = this.p.phase === "play", wait = (on && this.game().pause?.(this.p.s)) || 0; this.p = { ...this.p, rest: wait ? Date.now() + wait : null, until: m.clock && on && !wait ? Date.now() + m.clock * 1000 : null }; }
+  private ticking() { const m = this.meta()!, on = this.p.phase === "play", wait = (on && this.game().pause?.(this.p.s)) || 0; this.p = { ...this.p, rest: wait ? Date.now() + wait : null, until: m.clock && on && !wait ? Date.now() + m.clock * 1000 + (this.game().lasts?.(this.p.s) ?? 0) : null }; }
   private async moved(s: any) { const g = this.game(), was = g.turn(this.p.s).join(), o = g.over(s); this.p = { ...this.p, s, n: this.p.n + 1, chairs: this.p.chairs.map((c) => (c?.draw ? { ...c, draw: false } : c)) }; if (o) return this.finish(o); this.ticking(); this.tell(); if (g.turn(s).join() !== was) await this.list(); await this.plan(); }
   private async finish(o: Over) {
     const m = this.meta()!, p = this.p, now = Date.now(), people = p.chairs.map((c, i) => ({ uid: c!.uid, name: c!.name, ...(c!.bot && !c!.stand ? { bot: c!.bot } : {}), res: (o.win.includes(i) ? (o.win.length > 1 && o.win.length === p.chairs.length ? "draw" : "win") : o.win.length ? "loss" : "draw") as "win" | "draw" | "loss" }));
@@ -134,7 +134,7 @@ export class Table extends DurableObject<Env> {
   // ---------------------------------------------------------------- time
   private async plan() {
     const m = this.meta(); if (!m) return; const now = Date.now(), p = this.p, at = [m.expires]; if (p.until) at.push(p.until + 400); if (m.at && !this.kv.get("told")) at.push(m.at - 10 * MIN);
-    if (p.phase === "play" && p.rest) at.push(p.rest); else if (p.phase === "play" && this.game().turn(p.s).some((i) => p.chairs[i]?.bot)) at.push(now + (m.game === "ludo" ? 900 : m.game === "poker" ? 1500 : 1200)); await this.ctx.storage.setAlarm(Math.max(now + 100, Math.min(...at)));
+    if (p.phase === "play" && p.rest) at.push(p.rest); else if (p.phase === "play" && this.game().turn(p.s).some((i) => p.chairs[i]?.bot)) at.push(now + (m.game === "ludo" ? 900 : m.game === "poker" ? 1500 : 1200) + (this.game().lasts?.(p.s) ?? 0)); await this.ctx.storage.setAlarm(Math.max(now + 100, Math.min(...at)));
   }
   override async alarm() {
     const m = this.meta(); if (!m) return; const now = Date.now(); if (now >= m.expires) return this.close();

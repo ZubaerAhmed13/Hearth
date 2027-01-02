@@ -55,14 +55,14 @@ export class Solo extends Base {
     this.view = { ...START, step: "in", solo: true, me: me.id, host: me.id, game, opts, phase: "play", seat, level: this.level, chairs: Array.from({ length: n }, (_, i) => chair(i)), n: 1 }; this.put(again?.s ?? g.start(n, opts, Math.random));
   }
   private put(s: any) {
-    const g = GAMES[this.view.game], v = this.view, o = g.over(s) ?? (s.out?.[v.seat!] ? { win: s.out.flatMap((x: boolean, i: number) => (x ? [] : [i])), why: "out" } : null), turn = o ? [] : g.turn(s); this.set({ s: g.view && !o ? g.view(s, v.seat) : s, turn, n: v.n + 1, phase: o ? "over" : "play", over: o, back: this.old.length > 0 && !g.hidden && !g.luck, busy: false }); this.real = s;
+    const g = GAMES[this.view.game], v = this.view, o = g.over(s) ?? (s.out?.[v.seat!] ? { win: s.out.flatMap((x: boolean, i: number) => (x ? [] : [i])), why: "out" } : null), turn = o ? [] : g.turn(s); this.set({ s: g.view && !o ? g.view(s, v.seat) : s, turn, n: v.n + 1, phase: o ? "over" : "play", over: o, back: this.old.length > 0 && !g.hidden && !g.luck && !g.lasts, busy: false }); this.real = s;
     try { if (o) localStorage.removeItem(`solo:${v.game}`); else localStorage.setItem(`solo:${v.game}`, JSON.stringify({ game: v.game, opts: v.opts, level: this.level, seat: v.seat, n: this.people, s, old: this.old.slice(-30) })); } catch { /* storage is full */ }
     if (o) { if (!this.done) { this.done = true; if (o.win.length) this.report?.(o.win.includes(v.seat!)).then((badges) => badges.length && this.view.over && this.set({ over: { ...this.view.over, prize: { pts: 0, elo: 0, badges } } })).catch(() => {}); } return; }
     if (g.pause?.(s) && turn.includes(v.seat!)) return; const i = turn.find((x) => x !== v.seat); if (i !== undefined) this.ask(s, i);
   }
   private real: any;
   private ask(s: any, seat: number) {
-    const k = ++this.k, game = this.view.game, t0 = Date.now(), rest = game === "ludo" ? 750 : game === "backgammon" ? 850 : game === "sea" ? 700 : ["poker", "sparks", "dragon", "bazaar"].includes(game) ? 1000 : 480;
+    const k = ++this.k, game = this.view.game, t0 = Date.now(), rest = (GAMES[game].lasts?.(s) ?? 0) + (game === "ludo" ? 750 : game === "backgammon" ? 850 : game === "sea" ? 700 : ["poker", "sparks", "dragon", "bazaar"].includes(game) ? 1000 : GAMES[game].lasts ? 900 : 480);
     this.w ??= new Worker(new URL("./bot.worker.ts", import.meta.url), { type: "module" }); this.w.onmessage = (e) => { if (e.data.k !== this.k || this.view.step !== "in") return; const go = () => { if (e.data.k !== this.k || this.view.step !== "in") return; const g = GAMES[game]; let m = e.data.m; if (e.data.error) { console.warn("computer", e.data.error); m = g.list(s, seat)[0]; } this.put(g.play(this.real, seat, m, Math.random)); }; this.t = window.setTimeout(go, Math.max(0, rest - (Date.now() - t0))); };
     this.w.postMessage({ k, game, s, seat, level: this.level });
   }

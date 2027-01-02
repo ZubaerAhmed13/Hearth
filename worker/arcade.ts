@@ -65,7 +65,7 @@ export class Arcade extends DurableObject<Env> {
   }
   private earn(uid: string, s?: Stat): string[] {
     const all = this.sql.exec<Stat>("select * from stats where uid=?", uid).toArray(), won = all.reduce((n, x) => n + x.won, 0), played = all.reduce((n, x) => n + x.played, 0), kinds = all.filter((x) => x.won).length, days = this.sql.exec<{ c: number }>("select count(distinct at/86400000) c from played where uid=?", uid).one().c, hard = this.sql.exec<{ c: number }>("select count(*) c from solo where uid=? and level=3 and won>0", uid).one().c;
-    const now = [played >= 1 && "first", won >= 1 && "win1", won >= 10 && "win10", won >= 50 && "win50", kinds >= 3 && "kinds3", kinds >= 8 && "kinds8", (s?.run ?? 0) >= 3 && "run3", (s?.run ?? 0) >= 5 && "run5", days >= 7 && "days7", hard >= 1 && "hard1", hard >= 5 && "hard5", (s?.elo ?? 0) >= 1200 && "elo1200"].filter((x): x is string => !!x);
+    const now = [played >= 1 && "first", won >= 1 && "win1", won >= 10 && "win10", won >= 50 && "win50", kinds >= 3 && "kinds3", kinds >= 8 && "kinds8", kinds >= 15 && "kinds15", (s?.run ?? 0) >= 3 && "run3", (s?.run ?? 0) >= 5 && "run5", days >= 7 && "days7", hard >= 1 && "hard1", hard >= 5 && "hard5", (s?.elo ?? 0) >= 1200 && "elo1200"].filter((x): x is string => !!x);
     const had = new Set(this.sql.exec<{ badge: string }>("select badge from badges where uid=?", uid).toArray().map((x) => x.badge)), fresh = now.filter((b) => !had.has(b)); for (const b of fresh) this.sql.exec("insert into badges(uid,badge,at) values(?,?,?)", uid, b, Date.now()); return fresh;
   }
   /** A game against the computer. It runs on the person's own device, so it is only for their own numbers and never for the ranking. */

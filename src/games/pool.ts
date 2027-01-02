@@ -1,0 +1,45 @@
+// Pool with eight balls: seven plain, seven striped, and the black one last.
+import { type Disc, type Field, type Hit, dir, fix, inside, roll } from "./physics";
+import { type Rnd, type Rules, bad } from "./types";
+export const W = 254, H = 127, R = 3.8, FAST = 620;
+type P = [number, number]; export type Shot = { at?: P; d: P; /** 1 to 1000 */ p: number; /** where the cue hits the ball: side and height, each -1 to 1 */ s?: P };
+export type Pool = { b: (P | null)[]; t: number; /** who has the plain ones; null while nobody does */ low: number | null; /** the white ball may be put anywhere */ hand: boolean; brk: boolean; won?: number; why?: string; l?: { s: number; was: (P | null)[]; shot: Shot; pots: number[]; foul: string; ms: number }; k: number };
+const C = 12.6, S = 8.2; export const HOLES: [number, number, number][] = [[-1.8, -1.8, 8.2], [W + 1.8, -1.8, 8.2], [-1.8, H + 1.8, 8.2], [W + 1.8, H + 1.8, 8.2], [W / 2, -4.2, 7], [W / 2, H + 4.2, 7]];
+export const FELT: Field = { W, H, holes: HOLES, jaws: [[C, 0], [0, C], [W - C, 0], [W, C], [C, H], [0, H - C], [W - C, H], [W, H - C], [W / 2 - S, 0], [W / 2 + S, 0], [W / 2 - S, H], [W / 2 + S, H]].map(([x, y]) => [x, y] as P), slow: 17, drag: 0.42, e: 0.95, wall: 0.76, rub: 0.95,
+  gap: (x, y) => { const ex = x < C || x > W - C, ey = y < C || y > H - C; return (ex && ey) || ((y < R || y > H - R) && x > W / 2 - S && x < W / 2 + S); } };
+export const discs = (b: (P | null)[]): Disc[] => b.map((p) => ({ x: p ? p[0] : 0, y: p ? p[1] : 0, vx: 0, vy: 0, r: R, w: 1, on: !!p }));
+export function strike(b: (P | null)[], m: Shot, film = false): { d: Disc[]; hit: Hit } { const [x, y] = dir(m.d), v = (inside(m.p, 1, 1000) / 1000) * FAST, d = discs(m.at ? b.map((p, i) => (i ? p : m.at!)) : b); d[0].vx = x * v; d[0].vy = y * v; return { d, hit: roll(d, FELT, m.s ? { side: inside(m.s[0], -1, 1), follow: inside(m.s[1], -1, 1) } : undefined, film) }; }
+export const clear = (b: (P | null)[], [x, y]: P, r = R) => b.every((p, i) => !i || !p || (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y) > 4 * r * r * 1.0001);
+export const mine = (s: Pool, i: number, seat: number) => i > 0 && i !== 8 && s.low !== null && (i < 8) === (s.low === seat);
+const left = (s: Pool, seat: number) => s.b.filter((p, i) => p && mine(s, i, seat)).length;
+/** The balls this player may hit first. */
+export const wanted = (s: Pool, seat: number) => s.b.flatMap((p, i) => (p && i && (s.low === null ? i !== 8 : left(s, seat) ? mine(s, i, seat) : i === 8) ? [i] : []));
+function rack(rnd: Rnd): (P | null)[] { const b: (P | null)[] = Array(16).fill(null), spots: P[] = []; for (let c = 0; c < 5; c++) for (let r = 0; r <= c; r++) spots.push([W * 0.73 + c * (R * 1.733 + 0.03), H / 2 + (r - c / 2) * (2 * R + 0.06)]); b[0] = [W * 0.25, H / 2]; b[8] = spots[4]; const low = [1, 2, 3, 4, 5, 6, 7].sort(() => rnd() - 0.5), high = low.map((x) => x + 8).sort(() => rnd() - 0.5), a = rnd() < 0.5; b[a ? low.pop()! : high.pop()!] = spots[10]; b[a ? high.pop()! : low.pop()!] = spots[14]; const rest = [...low, ...high].sort(() => rnd() - 0.5); for (let i = 0; i < 15; i++) if (![4, 10, 14].includes(i)) b[rest.pop()!] = spots[i]; return b.map((p) => p && [fix(p[0]), fix(p[1])]); }
+export const pool: Rules<Pool, Shot> = {
+  id: "pool", min: 2, max: 2, start: (_n, _o, rnd) => ({ b: rack(rnd), t: 0, low: null, hand: false, brk: true, k: 0 }), turn: (s) => [s.t], lasts: (s) => s.l?.ms ?? 0,
+  list: (s, seat) => (seat === s.t && s.won === undefined ? [{ d: [1, 0], p: 700 }] : []),
+  play(s, seat, m) {
+    if (seat !== s.t || s.won !== undefined || !m || typeof m !== "object") return bad(); const shot: Shot = { d: dir(m.d).map((x) => Math.round(x * 1e6) / 1e6) as P, p: Math.round(inside(m.p, 1, 1000)) };
+    if (m.at) { const x = fix(inside(m.at[0], R, W - R)), y = fix(inside(m.at[1], R, H - R)); if (!s.hand || !clear(s.b, [x, y])) return bad(); shot.at = [x, y]; } else if (!s.b[0]) return bad(); if (m.s) shot.s = [fix(inside(m.s[0], -1, 1)), fix(inside(m.s[1], -1, 1))];
+    const ok = wanted(s, seat), { d, hit } = strike(s.b, shot), b = d.map((x, i) => (x.on && (i || !hit.pots.includes(0)) ? ([fix(x.x), fix(x.y)] as P) : null)), pots = hit.pots.filter((i) => i), white = hit.pots.includes(0);
+    const foul = white ? "white" : hit.first < 0 ? "none" : !s.brk && !ok.includes(hit.first) ? "wrong" : !pots.length && !hit.rail ? "soft" : "", q: Pool = { ...s, b, brk: false, hand: false, l: { s: seat, was: s.b, shot, pots: hit.pots, foul, ms: hit.ms }, k: s.k + 1 }, foe = 1 - seat;
+    if (pots.includes(8)) { if (s.brk) { let p: P = [W * 0.73, H / 2]; while (!clear([null, ...b.slice(1)], p)) p = [fix(p[0] + 1), p[1]]; q.b[8] = p; } else return { ...q, won: !foul && ok.length === 1 && ok[0] === 8 ? seat : foe, why: foul ? "blackfoul" : ok[0] === 8 && ok.length === 1 ? "black" : "blackearly" }; }
+    if (foul) { if (white) q.b[0] = null; return { ...q, t: foe, hand: true }; } const good = pots.filter((i) => i !== 8); if (q.low === null && !s.brk && good.length) q.low = good[0] < 8 ? seat : foe;
+    return { ...q, t: good.some((i) => (q.low === null ? true : mine(q, i, seat))) ? seat : foe };
+  },
+  over: (s) => (s.won === undefined ? null : { win: [s.won], why: s.why! }),
+  bot(s, seat, level, rnd) {
+    const near = [0, 0.08, 0.036, 0.015][level], shake = (d: P, by = near): P => { const a = (rnd() + rnd() - 1) * by; return [d[0] - d[1] * a, d[1] + d[0] * a]; }, ok = wanted(s, seat), sides = (b: (P | null)[]) => b.filter(Boolean).length;
+    if (s.brk) return { d: shake([1, (rnd() - 0.5) * 0.02]), p: 900 + Math.floor(rnd() * 100), ...(s.b[0] ? {} : { at: [W * 0.25, H / 2] as P }) };
+    const judge = (m: Shot) => { const q = pool.play(s, seat, m, rnd); if (q.won !== undefined) return q.won === seat ? 100 : -100; if (q.l!.foul) return -30; let v = q.t === seat ? 20 : 0; v += q.l!.pots.filter((i) => mine(q, i, seat)).length * 4 - q.l!.pots.filter((i) => mine(q, i, 1 - seat)).length * 5; if (q.t === seat && level === 3) { const c = q.b[0]!; v += Math.max(0, ...wanted(q, seat).flatMap((i) => HOLES.map((h) => ease(q.b, c, i, h)))) * 9; } return v; };
+    /** How easy it is to send ball i into hole h from here: 0 to 1. */
+    const ghost = (b: (P | null)[], i: number, h: number[]): P => { const [x, y] = b[i]!, dx = h[0] - x, dy = h[1] - y, l = Math.sqrt(dx * dx + dy * dy); return [x - (dx / l) * 2 * R, y - (dy / l) * 2 * R]; }, free = (b: (P | null)[], a: P, z: P, skip: number[]) => { const dx = z[0] - a[0], dy = z[1] - a[1], l = Math.sqrt(dx * dx + dy * dy) || 1; return b.every((p, i) => { if (!p || skip.includes(i)) return true; const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l; if (t < 0 || t > l) return true; const off = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / l; return off > 2 * R; }); };
+    const ease = (b: (P | null)[], c: P, i: number, h: number[]) => { const g = ghost(b, i, h), p = b[i]!; if (g[0] < R || g[1] < R || g[0] > W - R || g[1] > H - R) return 0; const ax = g[0] - c[0], ay = g[1] - c[1], la = Math.sqrt(ax * ax + ay * ay) || 1, bx = h[0] - p[0], by = h[1] - p[1], lb = Math.sqrt(bx * bx + by * by) || 1, cut = (ax * bx + ay * by) / la / lb; if (cut < 0.25 || !free(b, c, g, [0, i]) || !free(b, p, [h[0], h[1]], [0, i])) return 0; const flat = h[0] === W / 2 ? Math.abs(by) / lb : 1; if (flat < 0.45) return 0; return cut * flat * (1 - Math.min(0.75, (la + lb) / 420)); };
+    let at: P | undefined, c = s.b[0]; const tries: { m: Shot; v: number }[] = [];
+    if (s.hand) { let top = -1; for (let k = 0; k < [0, 6, 40, 120][level] || !c; k++) { const i = ok[Math.floor(rnd() * ok.length)], h = HOLES[Math.floor(rnd() * 6)], g = ghost(s.b, i, h), p = s.b[i]!, far = 12 + rnd() * 40, lx = g[0] - p[0], ly = g[1] - p[1], z: P = k > 400 ? [R + rnd() * (W - 2 * R), R + rnd() * (H - 2 * R)] : [fix(g[0] + (lx / (2 * R)) * far + (rnd() - 0.5) * 8), fix(g[1] + (ly / (2 * R)) * far + (rnd() - 0.5) * 8)]; if (z[0] < R || z[1] < R || z[0] > W - R || z[1] > H - R || !clear(s.b, z)) continue; const v = ease(s.b, z, i, h); if (v > top) { top = v; at = z; c = z; } } }
+    const put = at ? { at } : {}; for (const i of ok) for (const h of HOLES) { const v = ease(s.b, c!, i, h); if (v > 0) { const g = ghost(s.b, i, h), d: P = [g[0] - c![0], g[1] - c![1]], l = Math.sqrt(d[0] * d[0] + d[1] * d[1]) || 1; for (const p of level === 3 ? [260, 380, 560] : [420]) tries.push({ m: { ...put, d: [d[0] / l, d[1] / l], p }, v }); } }
+    tries.sort((a, b) => b.v - a.v); let best: Shot | null = null, top = -1e9; for (const x of tries.slice(0, [0, 3, 10, 36][level])) { const v = judge(x.m) + x.v; if (v > top) { top = v; best = x.m; } }
+    if (!best || top < 0) for (let k = 0; k < [0, 8, 30, 70][level]; k++) { const g = s.b[ok[Math.floor(rnd() * ok.length)]]!, wide = k < 12 ? 0.4 : 3, m: Shot = { ...put, d: shake([g[0] - c![0], g[1] - c![1]], wide), p: 250 + Math.floor(rnd() * 450) }, v = judge(m); if (v > top) { top = v; best = m; } }
+    void sides; const m = best ?? { ...put, d: [1, 0.01], p: 400 }; return { ...m, d: shake(m.d) };
+  },
+};

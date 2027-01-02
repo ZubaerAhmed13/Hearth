@@ -11,7 +11,7 @@ import { GOAL, type Ludo, SAFE, track } from "./ludo";
 import type { DomMove, Dominoes, Tile } from "./dominoes";
 import { sfx } from "./sound";
 
-export type BoardP<S> = { s: S; /** my seat, or null when I only watch */ seat: number | null; /** it is my turn */ on: boolean; play: (m: any) => void; names: string[]; over: boolean };
+export type BoardP<S> = { s: S; /** my seat, or null when I only watch */ seat: number | null; /** it is my turn */ on: boolean; play: (m: any) => void; names: string[]; over: boolean; /** false while the last move is still being watched */ still?: boolean };
 const at = (x: number, y: number, more = ""): CSSProperties => ({ transform: `translate(${x}px, ${y}px) ${more}` });
 /** Where a touch landed, in the units of the drawing. */
 const spot = (e: PointerEvent<SVGSVGElement>) => { const s = e.currentTarget, p = new DOMPoint(e.clientX, e.clientY).matrixTransform(s.getScreenCTM()!.inverse()); return [p.x, p.y]; };
