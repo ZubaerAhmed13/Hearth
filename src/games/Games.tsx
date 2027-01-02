@@ -1,16 +1,16 @@
 // The Games tab, the pages for guests, and the way from there to a table.
 import { useEffect, useMemo, useState } from "react";
-import { get, guard, set, toast, useStore } from "../lib/store";
+import { darePeople, get, guard, set, toast, useStore } from "../lib/store";
 import { ApiError, filesApi, rpc, token as tokenOf, words } from "../lib/api";
 import { Avatar, Confirm, Icon, Sheet, copy, when } from "../ui/bits";
-import { Art, tileBg } from "./Art";
+import { Art, tileBg } from "./Art"; import { dare as callOut } from "./dare";
 import { Remote, Solo, reportSolo } from "./drive";
 import { BADGES, CLOCKS, INFO, LEVELS, whyText } from "./meta";
 import { GameScreen } from "./Screen";
 import { CupHost, NewCup } from "./Tournament";
 import { GAMES, type Level } from "./index";
 
-export type Open = { id: string } | { solo: string; level: Level; people: number; opts: Record<string, number>; resume?: boolean };
+export type Open = { id: string; /** sit down at once */ join?: boolean; /** begin as soon as the other one sits down */ go?: boolean } | { solo: string; level: Level; people: number; opts: Record<string, number>; resume?: boolean };
 type Row = { id: string; game: string; name: string; open: boolean; phase: "lobby" | "play"; seats: number; people: { uid?: string; name: string }[]; at: number | null; turn: string[] };
 type CupRow = { id: string; name: string; game: string; by: string; phase: "join" | "play" | "over"; size: number; n: number; at: number | null; mine: boolean };
 const isCup = (i: string) => i.startsWith("CUP"), ORDER = Object.keys(INFO), token = async () => (await tokenOf()) || null, local = (t: number) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -22,7 +22,7 @@ export function GameHost(p: { open: Open; back: () => void; guest?: string }) { 
 function OneGame({ open, back, guest }: { open: Open; back: () => void; guest?: string }) {
   const me = useStore((s) => s.members[s.me]), [n, setN] = useState(0), [drive, setDrive] = useState<Remote | Solo | null>(null), who = me ? { id: me.id, name: me.name, avatar: me.avatar } : { id: "me", name: guest || "You", avatar: null };
   useEffect(() => { const d = "id" in open ? new Remote(open.id, who.name, token) : new Solo(open.solo, open.opts, open.level, open.people, who, open.resume ? Solo.saved(open.solo) : null, me ? reportSolo(open.solo, open.level) : undefined); setDrive(d); return () => d.close(); }, [JSON.stringify(open), n]);
-  return drive ? <GameScreen key={n} drive={drive} id={"id" in open ? open.id : undefined} name={who.name} guest={!me} back={back} again={() => setN(n + 1)} /> : null;
+  return drive ? <GameScreen key={n} join={"id" in open && open.join} go={"id" in open && open.go} drive={drive} id={"id" in open ? open.id : undefined} name={who.name} guest={!me} back={back} again={() => setN(n + 1)} /> : null;
 }
 
 export function GamesPage({ show }: { show: (o: Open) => void }) {
@@ -65,13 +65,19 @@ function Ranking({ close, on }: { close: () => void; on: (u: string) => void }) 
 }
 function Player({ id, close, show }: { id: string; close: () => void; show: (o: Open) => void }) {
   const m = useStore((s) => s.members[id]), me = useStore((s) => s.me), [p, setP] = useState<any>(null), [pick, setPick] = useState(false); useEffect(() => { filesApi(`games/player/${id}`).then(setP).catch((e) => { toast(words(e)); setP({ stats: [], badges: [], solo: [], last: [], points: 0 }); }); }, [id]);
-  const dare = async (k: string) => { const t = await guard(filesApi<{ id: string; key: string }>("games", { method: "POST", body: { game: k, seats: 2 } })); if (!t) return; localStorage.setItem(`table:${t.id}`, t.key); const ok = await guard(rpc("game_call", { p_id: t.id, p_game: k, p_users: [id], p_at: null }).then(() => true)); if (ok) filesApi(`games/ping/${t.id}`, { method: "POST" }).catch(() => {}); close(); show({ id: t.id }); };
+  const dare = async (k: string) => { const t = await guard(filesApi<{ id: string; key: string }>("games", { method: "POST", body: { game: k, seats: 2 } })); if (!t) return; localStorage.setItem(`table:${t.id}`, t.key); await guard(callOut(t.id, k, [id], null)); close(); show({ id: t.id, go: true }); };
   const sum = (k: string) => (p?.stats ?? []).reduce((n: number, s: any) => n + s[k], 0), res: Record<string, string> = { win: "Won", loss: "Lost", draw: "Draw" };
   return <Sheet title={id === me ? "Your games" : m.name} onClose={close}>{!p ? <p className="note">Loading…</p> : <><dl className="facts"><div><dt>Points</dt><dd>{p.points}</dd></div><div><dt>Played</dt><dd>{sum("played")}</dd></div><div><dt>Won</dt><dd>{sum("won")}</dd></div></dl>
     {id !== me && (pick ? <section><h3 className="cap2">Choose a game</h3><Grid on={dare} /></section> : <button className="btn sun" onClick={() => setPick(true)}><Icon n="game" w="fill" />Challenge {m.name.split(" ")[0]}</button>)}
     <section><h3 className="cap2">Badges, {p.badges.length} of {Object.keys(BADGES).length}</h3><ul className="badges">{Object.entries(BADGES).filter(([k]) => id === me || p.badges.some((b: any) => b.badge === k)).map(([k, [n, t, ic]]) => <li key={k} className={p.badges.some((b: any) => b.badge === k) ? "" : "nil"}><i><Icon n={ic} s={24} w="fill" /></i><b>{n}</b><small>{t}</small></li>)}</ul>{!p.badges.length && id !== me && <p className="note">None yet.</p>}</section>
     {p.stats.length > 0 && <section><h3 className="cap2">With others, and your strength</h3><ul className="tbl1">{p.stats.map((s: any) => <li key={s.game}><b>{INFO[s.game]?.name}</b><span>{s.won} won, {s.played - s.won - s.drawn} lost{s.drawn ? `, ${s.drawn} drawn` : ""}</span><em>{s.elo}</em></li>)}</ul></section>}{id === me && p.solo.length > 0 && <section><h3 className="cap2">Against the computer</h3><ul className="tbl1">{p.solo.map((s: any) => <li key={`${s.game}${s.level}`}><b>{INFO[s.game]?.name}</b><span>{LEVELS[s.level]}</span><em>{s.won}:{s.lost}</em></li>)}</ul></section>}
     <section><h3 className="cap2">Last games</h3>{p.last.length ? <ul className="tbl1">{p.last.map((x: any, i: number) => <li key={i}><b>{INFO[x.game]?.name}<small>{x.with.join(", ")}, {when(x.at)}</small></b><span className={x.res}>{res[x.res]}<small>{whyText(x.why)}</small></span><em>{x.pts ? `+${x.pts}` : ""}</em></li>)}</ul> : <p className="note">No games with others yet.</p>}</section></>}</Sheet>;
+}
+/** "Play" in a chat: pick a game, and the other person or the group is asked. */
+export function PlayHere({ chat, close }: { chat: string; close: () => void }) {
+  const c = useStore((s) => s.chats[chat]), me = useStore((s) => s.me), [busy, setBusy] = useState(false), group = c?.kind === "group", other = c?.members.find((m) => m.u !== me)?.u;
+  const go = async (k: string) => { if (busy) return; setBusy(true); const seats = group ? Math.min(GAMES[k].max, Math.max(GAMES[k].min, c.members.length)) : 2, t = await guard(filesApi<{ id: string; key: string }>("games", { method: "POST", body: { game: k, seats } })); if (!t) return setBusy(false); try { localStorage.setItem(`table:${t.id}`, t.key); } catch { /* private mode */ } if (group) darePeople(chat, `Who plays ${INFO[k].name}?`, t.id, k); else if (other) await guard(callOut(t.id, k, [other], null)); close(); set({ game: { id: t.id, go: !group } }); };
+  return <Sheet title={group ? "Play together" : "Choose a game"} onClose={close}><div className={busy ? "busyg" : ""}><Grid on={(k) => void go(k)} /></div></Sheet>;
 }
 function GuestLink({ close }: { close: () => void }) {
   const [url, setUrl] = useState(""), [ask, setAsk] = useState(false); useEffect(() => { void guard(filesApi<{ code: string }>("games/pass", { method: "POST" })).then((x) => x && setUrl(`${location.origin}/play#${x.code}`)); }, []);
@@ -80,8 +86,8 @@ function GuestLink({ close }: { close: () => void }) {
 
 /** Somebody wants to play, or a planned game begins. */
 export function GameCard({ show }: { show: (o: Open) => void }) {
-  const p = useStore((s) => s.gameCall), ring = useStore((s) => !!s.ring), close = () => set({ gameCall: null }); useEffect(() => { if (!p) return; const t = setTimeout(close, 45_000); return () => clearTimeout(t); }, [p]); if (!p || ring || (!INFO[p.game] && p.game !== "tournament")) return null; const cup = p.game === "tournament";
-  const later = p.at && p.at > Date.now() + 11 * 60_000; return <div className="alertbar mt1" role="alert"><span className={cup ? "gico cupi" : "gico"} style={cup ? undefined : tileBg(p.game)}>{cup ? <Icon n="cup" w="fill" s={28} /> : <Art k={p.game} />}</span><span><b>{cup ? "Tournament" : INFO[p.game].name}</b><small>{p.kind === "soon" ? cup ? "Your tournament starts soon" : "Your game starts soon" : cup && !later ? `${p.from} invites you to a tournament` : later ? `${p.from} wants to play ${new Date(p.at!).toLocaleString(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" })}` : `${p.from} wants to play with you`}</small></span><button className="btn small" onClick={() => { close(); show({ id: p.id }); }}>{later ? "Look" : "Play"}</button><button className="btn small ghost" onClick={close}>{later ? "OK" : "Later"}</button></div>;
+  const p = useStore((s) => s.gameCall), ring = useStore((s) => !!s.ring), here = useStore((s) => !!s.gameCall && !!s.active && !!s.msgs[s.active]?.some((m) => m.body.includes(s.gameCall!.id))), close = () => set({ gameCall: null }); useEffect(() => { if (!p) return; const t = setTimeout(close, 45_000); return () => clearTimeout(t); }, [p]); if (!p || ring || here || (!INFO[p.game] && p.game !== "tournament")) return null; const cup = p.game === "tournament";
+  const later = p.at && p.at > Date.now() + 11 * 60_000; return <div className="alertbar mt1" role="alert"><span className={cup ? "gico cupi" : "gico"} style={cup ? undefined : tileBg(p.game)}>{cup ? <Icon n="cup" w="fill" s={28} /> : <Art k={p.game} />}</span><span><b>{cup ? "Tournament" : INFO[p.game].name}</b><small>{p.kind === "soon" ? cup ? "Your tournament starts soon" : "Your game starts soon" : cup && !later ? `${p.from} invites you to a tournament` : later ? `${p.from} wants to play ${new Date(p.at!).toLocaleString(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" })}` : `${p.from} wants to play with you`}</small></span><button className="btn small" onClick={() => { close(); show(cup || later ? { id: p.id } : { id: p.id, join: true }); }}>{later ? "Look" : "Play"}</button><button className="btn small ghost" onClick={close}>{later ? "OK" : "Later"}</button></div>;
 }
 
 // ---------------------------------------------------------------- guests

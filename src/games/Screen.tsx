@@ -9,7 +9,7 @@ import { BOARDS } from "./all"; import { LUDO } from "./boards"; import { Balls 
 import { type Chair, type Drive, Remote, type TView } from "./drive";
 import { BADGES, CLOCKS, EXTRA, INFO, LEVELS, TAG, whyText } from "./meta";
 import { GAMES } from "./index";
-import { quiet, sfx } from "./sound";
+import { prime, quiet, sfx } from "./sound"; import { dare } from "./dare";
 
 const GONE: Record<string, [string, string]> = { gone: ["This table is closed", "Start a new game."], removed: ["You were asked to leave", ""], lost: ["The connection was lost", "Check your internet and open the game again."], private: ["This game is private", "Nobody can watch it."], left: ["", ""] };
 /** A clock that only ticks while it matters. */
@@ -35,13 +35,14 @@ function useVoice(drive: Drive, name: string) {
 }
 const none = () => () => {}, nothing = () => null;
 
-export function GameScreen({ drive, id, name, back, guest, again }: { drive: Drive; id?: string; name: string; back: () => void; guest?: boolean; again?: () => void }) {
+export function GameScreen({ drive, id, name, back, guest, again, join, go }: { join?: boolean; go?: boolean; drive: Drive; id?: string; name: string; back: () => void; guest?: boolean; again?: () => void }) {
   const v = useSyncExternalStore(drive.subscribe, drive.get), [panel, setPanel] = useState<"" | "chat" | "rules" | "people">(""), [more, setMore] = useState(false), [faces, setFaces] = useState(false), [ask, setAsk] = useState(false), [note, setNote] = useState(""), [seen, setSeen] = useState(0), [hush, setHush] = useState(quiet.get()), [hide, setHide] = useState(0), voice = useVoice(drive, name), [, tick] = useState(0);
-  useEffect(() => { let t = 0; drive.notice = (x) => { clearTimeout(t); setNote(x); t = window.setTimeout(() => setNote(""), Math.max(3000, x.length * 75)); }; }, [drive]);
+  const did = useRef(false); useEffect(() => { if (did.current || v.step !== "in" || v.phase !== "lobby" || v.at) return; const i = v.chairs.indexOf(null); if (join && v.seat === null && i >= 0) { did.current = true; void drive.send("sit", { i }); } else if (go && v.host === v.me && i < 0 && v.chairs.every((c) => c!.on)) { did.current = true; void drive.send("start"); } }, [v.step, v.phase, v.chairs]);
+  useEffect(prime, []); useEffect(() => { if (v.phase === "play" && ["poker", "sparks", "dragon"].includes(v.game) && (v.s?.k ?? 0) < 2) sfx("shuffle"); }, [v.phase, v.round]); useEffect(() => { let t = 0; drive.notice = (x) => { clearTimeout(t); setNote(x); t = window.setTimeout(() => setNote(""), Math.max(3000, x.length * 75)); }; }, [drive]);
   useEffect(() => { if (panel === "chat") setSeen(v.chat.length); }, [panel, v.chat.length]); useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 5000); return () => clearInterval(t); }, []);
   const sk = v.s?.k as number | undefined, lasts = (v.s && GAMES[v.game].lasts?.(v.s)) || 0, seenK = useRef<number | undefined>(undefined), [ready, setReady] = useState<number | undefined>(undefined); if (seenK.current === undefined && sk !== undefined) seenK.current = sk; const still = !lasts || sk === seenK.current || ready === sk; useEffect(() => { if (sk === 0) setReady(undefined); if (still || sk === undefined) return; const t = setTimeout(() => setReady(sk), lasts + 260); return () => clearTimeout(t); }, [sk]); if (v.phase === "lobby" || (sk !== undefined && seenK.current !== undefined && sk < seenK.current)) seenK.current = sk;
   const way = useTurn(v.game === "pool" && v.step === "in" && v.phase !== "lobby"), lay = v.game === "pool" && v.phase !== "lobby" ? (way === "turned" && panel === "chat" ? "up" : way) : ""; const g = INFO[v.game], Board = BOARDS[v.game], me = v.seat, on = v.phase === "play" && me !== null && v.turn.includes(me) && !v.busy && still, done = !!v.over && still, host = v.host === v.me, was = useRef({ turn: false, over: false });
-  useEffect(() => { if (on && !was.current.turn && document.visibilityState === "hidden") sfx("turn"); was.current.turn = on; if (done && !was.current.over) { sfx(me === null || !v.over!.win.length || v.over!.win.includes(me) ? "win" : "lose"); setHide(0); } was.current.over = done; }, [on, done]);
+  useEffect(() => { if (on && !was.current.turn && document.visibilityState === "hidden") sfx("turn"); was.current.turn = on; if (done && !was.current.over) { sfx(!v.over!.win.length || v.over!.win.length === v.chairs.length ? "even" : me === null || v.over!.win.includes(me) ? "win" : "lose"); setHide(0); } was.current.over = done; }, [on, done]);
   useEffect(() => { if (v.phase !== "play") return; let l: any; (navigator as any).wakeLock?.request("screen").then((x: any) => (l = x)).catch(() => {}); return () => l?.release(); }, [v.phase]);
   const url = `${location.origin}/g/${id}`, share = async () => { const text = `Play ${g.name} with me`; if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ text, url }); return; } catch (e: any) { if (e.name === "AbortError") return; } } drive.notice?.((await copy(url)) ? "Link copied" : url); };
   const style = { "--g1": g.bg[0], "--g2": g.bg[1] } as CSSProperties;
@@ -104,6 +105,6 @@ function Lobby({ v, drive, id, host, share, guest }: { v: TView; drive: Drive; i
 }
 function Invite({ id, game, at, here, close, share }: { id: string; game: string; at: number | null; here: string[]; close: () => void; share: () => void }) {
   const members = useStore((s) => s.members), me = useStore((s) => s.me), [sent, setSent] = useState<Record<string, boolean>>({}), l = Object.values(members).filter((m) => m.id !== me && !m.disabled && !m.out && !here.includes(m.id)).sort((a, b) => a.name.localeCompare(b.name));
-  const ring = async (u: string) => { setSent((s) => ({ ...s, [u]: true })); try { await rpc("game_call", { p_id: id, p_game: game, p_users: [u], p_at: at ? new Date(at).toISOString() : null }); filesApi(`games/ping/${id}`, { method: "POST" }).catch(() => {}); } catch (e) { setSent((s) => ({ ...s, [u]: false })); toast(words(e as ApiError)); } };
+  const ring = async (u: string) => { setSent((s) => ({ ...s, [u]: true })); try { await dare(id, game, [u], at); } catch (e) { setSent((s) => ({ ...s, [u]: false })); toast(words(e as ApiError)); } };
   return <div className="veil mid" onClick={(e) => e.target === e.currentTarget && close()}><div className="askbox inv2" role="dialog" aria-label="Invite"><h2>Invite</h2><button className="btn sun" onClick={share}><Icon n="link" />Share a link</button><p>Anyone with the link can play or watch, also without an account.</p><div className="ilist">{l.map((m) => <div key={m.id} className="person"><Avatar id={m.id} name={m.name} src={m.avatar} size={40} /><span><b>{m.name}</b></span><button className="btn small ghost" disabled={sent[m.id]} onClick={() => void ring(m.id)}>{sent[m.id] ? "Invited" : "Invite"}</button></div>)}</div><button className="btn ghost" onClick={close}>Done</button></div></div>;
 }

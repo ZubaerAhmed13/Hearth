@@ -1,5 +1,5 @@
-import { type ClipboardEvent, type DragEvent, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Chat, type Msg, type Pending, type Reply, arrived, burn, colourOf, mine, openOnce, pick, pickDone, pinMsg, setAt, setChats, star, unpick, edit, forward, get, guard, loadMore, isSelf, loadUntil, markRead, nameOf, openChat, other, photo, react, remove, sayTyping, sendFile, sendText, startCall, title, toast, useStore } from "../lib/store";
+import { type ClipboardEvent, type DragEvent, Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DARE, type Chat, type Msg, type Pending, type Reply, arrived, burn, colourOf, mine, openOnce, pick, pickDone, pinMsg, setAt, setChats, star, unpick, edit, forward, get, guard, loadMore, isSelf, loadUntil, markRead, nameOf, openChat, other, photo, react, remove, sayTyping, sendFile, sendText, startCall, title, toast, useStore } from "../lib/store";
 import { type LinkInfo, linkInfo, type Prepared, CHAT_MAX, LINK_MAX, Recorder, clock, fileUrl, prepare, size } from "../lib/files";
 import { rpc } from "../lib/api";
 import { Bubble, kindWord, preview, quoteText, readOf, sysText, tickOf } from "./Bubble";
@@ -10,6 +10,7 @@ import { ChatLook } from "./Personal";
 import { DeleteChats } from "./ChatList";
 import { ChatInfo } from "./Info";
 
+const PlayHere = lazy(() => import("../games/Games").then((m) => ({ default: m.PlayHere })));
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 const EMOJI = "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 😘 😋 😜 🤪 🤗 🤭 🤫 🤔 😐 😏 🙄 😬 😌 😔 😴 🤒 🤧 🥳 😎 🤓 😕 😮 😳 🥺 😢 😭 😱 😤 😡 🤯 💩 👻 🤖 👍 👎 👌 ✌️ 🤞 🤝 👏 🙌 🙏 💪 👋 🤲 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 ✨ ⭐ 🔥 🎉 🎂 🎁 🎈 ☕ 🍵 🍕 🍔 🍜 🍛 🍎 🍰 ⚽ 🏀 🎮 🎵 📷 ✈️ 🚗 🚲 🏠 🏔️ 🌧️ ☀️ 🌙 🌸 🐱 🐶 ✅ ❌ ❓ ❗ 💯 ⏰ 📍 💡".split(" ");
 
@@ -98,7 +99,7 @@ export function ChatView({ id }: { id: string }) {
         <div className="col">
           {!list && <p className="note">Loading messages…</p>}
           {list && !end && <p className="note">Loading older messages…</p>}
-          {list && end && !rows.length && <div className="hello"><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={104} group={c.kind === "group"} /><h2>{title(c)}</h2><p>No messages yet.</p><button className="btn" onClick={() => sendText(id, "👋", null)}>Send a wave 👋</button></div>}
+          {list && end && !rows.length && <div className="hello"><Avatar id={c.kind === "group" ? c.id : other(c)?.id ?? c.id} name={title(c)} src={photo(c)} size={104} group={c.kind === "group"} /><h2>{title(c)}</h2><p>{isSelf(c) ? "Write down what you want to keep: notes, links, photos and files. Only you see them." : "No messages yet."}</p>{!isSelf(c) && canWrite && <button className="btn" onClick={() => sendText(id, "👋", null)}>Send a wave 👋</button>}</div>}
           {rows.map((m, i) => {
             const p = rows[i - 1], n = rows[i + 1], who = (x?: Msg | Pending) => (!x ? "" : x.kind === "system" ? "~" : "state" in x ? get().me : x.sender);
             const nd = !p || new Date(p.at).toDateString() !== new Date(m.at).toDateString(), near = (a?: Msg | Pending, b?: Msg | Pending) => !!a && !!b && who(a) === who(b) && Math.abs(a.at - b.at) < 300_000;
@@ -108,7 +109,7 @@ export function ChatView({ id }: { id: string }) {
                 {nd && <div className="day"><span>{day(m.at)}</span></div>}
                 {isNew && <div className="newline"><span>New messages</span></div>}
                 {m.kind === "system" ? <div className="sys">{sysText(m as Msg)}</div>
-                  : <Bubble m={m} chat={c} first={nd || isNew || !near(p, m)} last={!near(m, n)} flash={"id" in m && m.id === flash} onMenu={onMenu} onReply={startReply} onJump={jump} onView={onView} onOnce={onOnce} onPick={onPick} star={"id" in m && !!stars[m.id]} pinned={"id" in m && pins.some((x) => x.id === (m as Msg).id)} picking={!!sel} picked={"id" in m && !!sel?.ids.includes(String(m.id))} tick={tickOf(c, m)} />}
+                  : <Bubble m={m} chat={c} people={members} first={nd || isNew || !near(p, m)} last={!near(m, n)} flash={"id" in m && m.id === flash} onMenu={onMenu} onReply={startReply} onJump={jump} onView={onView} onOnce={onOnce} onPick={onPick} star={"id" in m && !!stars[m.id]} pinned={"id" in m && pins.some((x) => x.id === (m as Msg).id)} picking={!!sel} picked={"id" in m && !!sel?.ids.includes(String(m.id))} tick={tickOf(c, m)} />}
               </Fragment>
             );
           })}
@@ -136,7 +137,7 @@ export function ChatView({ id }: { id: string }) {
   );
 }
 
-const canEdit = (m: Msg) => !m.deleted && m.sender === get().me && !m.file?.once && ["text", "image", "video", "file", "audio"].includes(m.kind) && Date.now() - m.at < 3.6e6;
+const canEdit = (m: Msg) => !m.deleted && !DARE.test(m.body) && m.sender === get().me && !m.file?.once && ["text", "image", "video", "file", "audio"].includes(m.kind) && Date.now() - m.at < 3.6e6;
 const canFwd = (m: Msg) => !m.deleted && m.kind !== "call" && !m.file?.once;
 const reactAt = (at: { x: number; y: number }) => setAt(at);
 /** Reactions next to a picked message. */
@@ -237,7 +238,7 @@ function SendFiles({ files, name, onClose, onSend, once }: { files: File[]; name
 
 const drafts: Record<string, string> = {};
 function Composer({ c, reply, editing, clear, onFiles }: { c: Chat; reply: Reply | null; editing: Msg | null; clear: () => void; onFiles: (f: FileList | null) => void }) {
-  const [t, setT] = useState(drafts[c.id] ?? ""), [emo, setEmo] = useState(false), [att, setAtt] = useState(false), [sheet, setSheet] = useState<"" | "place" | "contact" | "poll" | "event">(""), [rec, setRec] = useState<Recorder | null>(null), [, tick] = useState(0), [v1, setV1] = useState(false), [lk, setLk] = useState<{ u: string; i: LinkInfo | null } | null>(null), no = useRef<string[]>([]), plus = useStore((s) => s.plus);
+  const [t, setT] = useState(drafts[c.id] ?? ""), [emo, setEmo] = useState(false), [att, setAtt] = useState(false), [sheet, setSheet] = useState<"" | "place" | "contact" | "poll" | "event" | "game">(""), [rec, setRec] = useState<Recorder | null>(null), [, tick] = useState(0), [v1, setV1] = useState(false), [lk, setLk] = useState<{ u: string; i: LinkInfo | null } | null>(null), no = useRef<string[]>([]), plus = useStore((s) => s.plus);
   const ta = useRef<HTMLTextAreaElement>(null), pic = useRef<HTMLInputElement>(null), any = useRef<HTMLInputElement>(null), cam = useRef<HTMLInputElement>(null), recRef = useRef<Recorder | null>(null);
   const touch = matchMedia("(pointer: coarse)").matches, ready = useStore((s) => s.ready);
   useEffect(() => { if (!touch) ta.current?.focus(); return () => recRef.current?.cancel(); }, []);
@@ -275,8 +276,8 @@ function Composer({ c, reply, editing, clear, onFiles }: { c: Chat; reply: Reply
       {!editing && <IconBtn n="clip" label="Attach" className={att ? "lit" : ""} onClick={() => { if (!att) ta.current?.blur(); setAtt(!att); setEmo(false); }} />}
       {touch && !editing && !t.trim() && <IconBtn n="camera" label="Open camera" onClick={() => cam.current!.click()} />}
       {t.trim() || editing || !Recorder.supported() ? <IconBtn n={editing ? "check" : "send"} label={editing ? "Save" : "Send"} className="solid" onClick={send} disabled={!t.trim()} /> : <IconBtn n="mic" label="Record a voice message" className="solid" onClick={record} />}
-      {att && <div className="att">{([["image", "Gallery", "a3", () => pic.current!.click()], ...(touch ? [["camera", "Camera", "a2", () => cam.current!.click()]] : []), ...(ready ? [["map", "Location", "a4", () => setSheet("place")], ["person", "Contact", "a6", () => setSheet("contact")]] : []), ["file", "Document", "a0", () => any.current!.click()], ...(ready ? [["poll", "Poll", "a1", () => setSheet("poll")], ["cal", "Event", "a5", () => setSheet("event")]] : [])] as [string, string, string, () => void][]).map(([n, l, k, go]) => <button key={l} onClick={() => { setAtt(false); go(); }}><i className={k}><Icon n={n} s={25} w="fill" /></i>{l}</button>)}</div>}
-      {sheet === "place" && <PickPlace chat={c.id} onClose={() => setSheet("")} />}{sheet === "contact" && <PickContact chat={c.id} onClose={() => setSheet("")} />}{sheet === "poll" && <NewPoll chat={c.id} onClose={() => setSheet("")} />}{sheet === "event" && <NewEvent chat={c.id} onClose={() => setSheet("")} />}
+      {att && <div className="att">{([["image", "Gallery", "a3", () => pic.current!.click()], ...(touch ? [["camera", "Camera", "a2", () => cam.current!.click()]] : []), ...(ready ? [["map", "Location", "a4", () => setSheet("place")], ["person", "Contact", "a6", () => setSheet("contact")]] : []), ["file", "Document", "a0", () => any.current!.click()], ...(ready ? [["poll", "Poll", "a1", () => setSheet("poll")], ["cal", "Event", "a5", () => setSheet("event")], ...(isSelf(c) ? [] : [["game", "Game", "a7", () => setSheet("game")]])] : [])] as [string, string, string, () => void][]).map(([n, l, k, go]) => <button key={l} onClick={() => { setAtt(false); go(); }}><i className={k}><Icon n={n} s={25} w="fill" /></i>{l}</button>)}</div>}
+      {sheet === "place" && <PickPlace chat={c.id} onClose={() => setSheet("")} />}{sheet === "contact" && <PickContact chat={c.id} onClose={() => setSheet("")} />}{sheet === "poll" && <NewPoll chat={c.id} onClose={() => setSheet("")} />}{sheet === "event" && <NewEvent chat={c.id} onClose={() => setSheet("")} />}{sheet === "game" && <Suspense fallback={null}><PlayHere chat={c.id} close={() => setSheet("")} /></Suspense>}
       {pickIn(pic, { accept: "image/*,video/*", multiple: true })}{pickIn(any, { multiple: true })}{pickIn(cam, { accept: "image/*", capture: "environment" })}
     </footer>
   );

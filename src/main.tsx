@@ -2,20 +2,25 @@ import "@fontsource-variable/onest";
 import "./style.css";
 import { Component, Suspense, type ReactNode, lazy, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { goBack, set, jumpTo, openChat, refuseCall, takeCall, signOut, start, unpick, useStore } from "./lib/store";
+import { get, goBack, set, jumpTo, openChat, refuseCall, takeCall, signOut, start, unpick, useStore } from "./lib/store";
 import { paint } from "./lib/look";
 import { Approve, CodeDoor, Join, Login, Mark } from "./ui/Auth";
 import { ChatView, Find } from "./ui/ChatView";
 import { NewChat } from "./ui/Info";
-import { FilesPage, SharePage, YouPage } from "./ui/Settings";
-import { SendPage, useDrops } from "./ui/Drops";
+import { useDrops } from "./lib/drops";
 import { useCalls } from "./ui/Calls";
-import { MeetCard, MeetingsPage } from "./ui/Meetings";
+import { MeetCard } from "./ui/MeetCard";
 import { ChatList } from "./ui/ChatList";
 import { Unlock } from "./ui/Personal";
 import { SignInAlert } from "./ui/Security";
 import { Avatar, Icon, colourPeople } from "./ui/bits";
 
+// After an update the old parts are gone from the server. A part that can't be found means: load the new version, once.
+let warming = false;
+addEventListener("vite:preloadError", (e) => { if (warming || get().call) return; const t = +(sessionStorage.getItem("fresh") ?? 0); if (!navigator.onLine || Date.now() - t < 60_000) return; e.preventDefault(); sessionStorage.setItem("fresh", String(Date.now())); location.reload(); });
+/** The pages behind the tabs come a moment after the chats, so that the app itself opens fast and a tab still opens at once. */
+const pages = { you: () => import("./ui/Settings"), send: () => import("./ui/Drops"), meet: () => import("./ui/Meetings"), games: () => import("./games/Games") }, soon = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
+const FilesPage = lazy(() => pages.you().then((m) => ({ default: m.FilesPage }))), YouPage = lazy(() => pages.you().then((m) => ({ default: m.YouPage }))), SharePage = lazy(() => pages.you().then((m) => ({ default: m.SharePage }))), SendPage = lazy(() => pages.send().then((m) => ({ default: m.SendPage }))), MeetingsPage = lazy(() => pages.meet().then((m) => ({ default: m.MeetingsPage })));
 const CallScreen = lazy(() => import("./meet/CallScreen")), Incoming = lazy(() => import("./meet/CallScreen").then((m) => ({ default: m.Incoming })));
 const MeetPage = lazy(() => import("./meet/Meet").then((m) => ({ default: m.MeetPage })));
 
@@ -42,6 +47,7 @@ function Home() {
   useEffect(() => { if (game && !history.state?.game) history.pushState({ chat: 1, game: 1 }, ""); }, [game]);
   const unread = Object.values(chats).reduce((n, c) => n + (c.muted || c.archived || c.locked ? 0 : c.unread || +!!c.marked), 0), shut = !!active && !!chats[active]?.locked && !!pin && !open;
   useEffect(() => { document.title = unread ? `(${unread}) Hearth` : "Hearth"; (navigator as any)[unread ? "setAppBadge" : "clearAppBadge"]?.(unread || undefined)?.catch?.(() => {}); }, [unread]);
+  useEffect(() => { let on = true; const l = Object.values(pages), next = () => soon(() => { if (!on || !l.length) return; warming = true; l.shift()!().catch(() => {}).finally(() => { warming = false; next(); }); }); next(); return () => { on = false; }; }, []);
   // The phone's back button closes the chat instead of the app.
   useEffect(() => { if (active && !history.state?.chat) history.pushState({ chat: 1 }, ""); }, [active]);
   useEffect(() => { addEventListener("popstate", goBack); return () => removeEventListener("popstate", goBack); }, []);
@@ -50,10 +56,10 @@ function Home() {
       <nav className="tabs" aria-label="Main">{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}><span className="ti">{k === "you" ? <Avatar id={me.id} name={me.name} src={me.avatar} size={27} /> : <Icon n={n} s={25} w={tab === k ? "fill" : "regular"} />}{k === "files" && drops.fresh > 0 && <span className="badge">{drops.fresh}</span>}{k === "chats" && unread + calls.missed > 0 && <span className="badge">{unread + calls.missed > 99 ? "99+" : unread + calls.missed}</span>}</span><span>{l}</span></button>)}</nav>
       <ChatList hidden={tab !== "chats"} calls={calls} side={side} setSide={setSide} onNew={() => setSheet("new")} onFind={() => setSheet("find")} onPeople={() => go("you")} />
       {tab === "chats" && (shut ? <section className="chat blank"><Unlock onBack={() => (history.state?.chat ? history.back() : openChat(null))} /></section> : active ? <ChatView key={active} id={active} /> : <section className="chat blank"><Mark /><h2>{alone ? "Your family's own place to talk" : "Pick a chat"}</h2><p>Private, and only for people you invite.</p></section>)}
-      {seen.includes("meet") && <div className="pw" hidden={tab !== "meet"}><MeetingsPage /></div>}
+      {seen.includes("meet") && <div className="pw" hidden={tab !== "meet"}><Suspense fallback={null}><MeetingsPage /></Suspense></div>}
       {seen.includes("games") && <div className="pw" hidden={tab !== "games"}><Suspense fallback={null}><GamesPage show={(o) => set({ game: o })} /></Suspense></div>}
-      {seen.includes("files") && <div className="pw" hidden={tab !== "files"}><FilesPage drops={drops} on={tab === "files"} /></div>}
-      {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><YouPage devices={devices} /></div>}
+      {seen.includes("files") && <div className="pw" hidden={tab !== "files"}><Suspense fallback={null}><FilesPage drops={drops} on={tab === "files"} /></Suspense></div>}
+      {seen.includes("you") && <div className="pw" hidden={tab !== "you"}><Suspense fallback={null}><YouPage devices={devices} /></Suspense></div>}
       {sheet === "new" && <NewChat onClose={() => setSheet("")} />}
       {sheet === "find" && <Find chat={null} onClose={() => setSheet("")} onPick={(m) => { setSheet(""); jumpTo(m); }} />}
       {game && <div className="gameover"><Suspense fallback={null}><GameHost key={JSON.stringify(game)} open={game} back={() => (history.state?.game ? history.back() : set({ game: null }))} /></Suspense></div>}{called && <Suspense fallback={null}><GameCard show={(o) => { go("games"); set({ game: o }); }} /></Suspense>}
@@ -70,8 +76,8 @@ function App() {
   if (first === "m" && second) page = <Suspense fallback={<main className="door" />}><MeetPage id={second} /></Suspense>;
   else if (first === "g" && second) page = <Suspense fallback={<main className="door" />}><TableDoor id={second} /></Suspense>;
   else if (first === "play" && /^[0-9a-f]{24}$/.test(secret)) page = <Suspense fallback={<main className="door" />}><GuestGames code={secret} /></Suspense>;
-  else if (first === "send" && /^[0-9a-f]{48}$/.test(secret)) page = <SendPage code={secret} />;
-  else if (first === "s" && second) page = <SharePage id={second} />;
+  else if (first === "send" && /^[0-9a-f]{48}$/.test(secret)) page = <Suspense fallback={<main className="door" />}><SendPage code={secret} /></Suspense>;
+  else if (first === "s" && second) page = <Suspense fallback={<main className="door" />}><SharePage id={second} /></Suspense>;
   else if (first === "join" && secret) page = <Join code={secret} />;
   else if (phase === "loading") page = <main className="door"><div className="door-in"><Mark /><p className="sub">{err || "Opening your chats…"}</p>{err && <button className="btn ghost" onClick={signOut}>Sign out</button>}</div></main>;
   else if (phase === "out") page = <Login />;

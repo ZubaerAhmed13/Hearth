@@ -1,5 +1,4 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import QR from "qrcode";
 import { cleanName, deviceName, emailOf, gate, supa, words, ApiError, rpc } from "../lib/api";
 import { codeDone, signOut, useStore } from "../lib/store";
 import { CodeBox, checkCode, recover } from "./Security";
@@ -82,7 +81,7 @@ function LinkScreen({ onBack }: { onBack: () => void }) {
     (async () => {
       try {
         const { code, secret } = await gate("link_start", { device: device() });
-        const pic = await QR.toDataURL(`${location.origin}/link#${code}`, { margin: 1, width: 480, color: { dark: "#2b1322", light: "#ffffff" } });
+        const QR = (await import("qrcode")).default, pic = await QR.toDataURL(`${location.origin}/link#${code}`, { margin: 1, width: 480, color: { dark: "#2b1322", light: "#ffffff" } });
         if (stop) return; setImg(pic);
         while (!stop) {
           await new Promise((r) => setTimeout(r, 2500)); if (stop) return;

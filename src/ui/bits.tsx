@@ -60,21 +60,24 @@ export const Item = ({ n, t, red, go, w }: { n: string; t: string; red?: boolean
 export const Actions = ({ label, children }: { label: string; children: ReactNode }) => <div className="acts" role="toolbar" aria-label={label}>{children}</div>;
 export const Act = ({ n, t, red, go, w }: { n: string; t: string; red?: boolean; go: (e: { x: number; y: number }) => void; w?: IconWeight }) => <button className={red ? "red" : ""} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); go({ x: r.right, y: r.top }); }}><Icon n={n} s={23} w={w} /><span>{t}</span></button>;
 
+/** True as long as the page did not scroll under the finger. On a slow phone that can be known before the finger's own movement arrives. */
+export const stays = (el: Element) => { const y = el.getBoundingClientRect().top; return () => Math.abs(el.getBoundingClientRect().top - y) < 6; };
 /** Press and hold on a phone, or right-click with a mouse. */
 export function useHold(hold: (at: { x: number; y: number }) => void, menu: (at: { x: number; y: number }) => void) {
   const t = useRef(0), from = useRef<{ x: number; y: number } | null>(null), held = useRef(0);
   useEffect(() => () => clearTimeout(t.current), []);
   const stop = () => clearTimeout(t.current), fire = (x: number, y: number) => { held.current = Date.now(); navigator.vibrate?.(12); hold({ x, y }); };
   return {
-    onTouchStart: (e: React.TouchEvent) => { const p = e.touches[0]; from.current = { x: p.clientX, y: p.clientY }; held.current = 0; stop(); t.current = window.setTimeout(() => fire(p.clientX, p.clientY), 430); },
+    onTouchStart: (e: React.TouchEvent) => { const p = e.touches[0]; from.current = { x: p.clientX, y: p.clientY }; held.current = 0; stop(); const still = stays(e.currentTarget); t.current = window.setTimeout(() => still() && fire(p.clientX, p.clientY), 430); },
     onTouchMove: (e: React.TouchEvent) => { const p = e.touches[0], f = from.current; if (f && (Math.abs(p.clientX - f.x) > 8 || Math.abs(p.clientY - f.y) > 8)) stop(); },
-    onTouchEnd: (e: SyntheticEvent) => { stop(); if (held.current) { e.preventDefault(); held.current = 0; } }, onTouchCancel: stop,
+    onTouchEnd: (e: SyntheticEvent) => { stop(); if (held.current) { e.preventDefault(); held.current = 0; } }, onTouchCancel: stop, onPointerCancel: stop,
     onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if ((e.nativeEvent as PointerEvent).pointerType === "touch" || from.current && matchMedia("(hover: none)").matches && Date.now() - held.current < 2000) { stop(); if (!held.current) fire(e.clientX, e.clientY); } else menu({ x: e.clientX, y: e.clientY }); },
   };
 }
 
 const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-export const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clockText = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }); // made once: a chat asks for hundreds of them
+export const hhmm = (t: number) => clockText.format(t);
 export function day(t: number) {
   const d = new Date(t), n = new Date(), y = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1);
   return same(d, n) ? "Today" : same(d, y) ? "Yesterday" : n.getTime() - t < 6 * 864e5 ? d.toLocaleDateString([], { weekday: "long" }) : d.toLocaleDateString([], { day: "numeric", month: "long", year: d.getFullYear() === n.getFullYear() ? undefined : "numeric" });

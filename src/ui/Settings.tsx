@@ -5,7 +5,8 @@ import { LINK_MAX, type Upload, fileUrl, size, upload } from "../lib/files";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, tint, until, when } from "./bits";
 import { Profile } from "./Info";
 import { Manage } from "./Manage";
-import { GuestFiles, type useDrops } from "./Drops";
+import { GuestFiles } from "./Drops";
+import type { useDrops } from "../lib/drops";
 import { Devices, Fresh } from "./Security";
 import { Appearance, Privacy, Sounds, Stars } from "./Personal";
 

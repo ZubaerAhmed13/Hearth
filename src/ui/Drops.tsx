@@ -6,19 +6,9 @@ import { guard, toast } from "../lib/store";
 import { Mark } from "./Auth";
 import { Confirm, Icon, IconBtn, Sheet, hhmm, until, when } from "./bits";
 import { FileIcon, shareText } from "./Settings";
+import type { Drops, Got, Open } from "../lib/drops";
 
-type Open = { id: string; code: string; note: string; until: number; room: number; most: number; got: number; files: number; pin: boolean; apps: boolean; busy: number };
-type Got = { id: string; name: string; size: number; mime: string; created: number; expires: number; from: string; fresh: boolean };
-export type Drops = { open: Open[]; got: Got[] };
 const PROGRAM = /\.(exe|msi|msix|appx|bat|cmd|com|scr|pif|ps1|vbs|js|jse|wsf|hta|lnk|url|reg|jar|apk|aab|ipa|app|dmg|pkg|deb|rpm|run|sh|command|docm|dotm|xlsm|pptm|ppam|iso|img|html?|svg)$/i, url = (c: string) => `${location.origin}/send#${c}`, ends = (t: number) => (t - Date.now() < 36e5 ? `${Math.max(1, Math.ceil((t - Date.now()) / 6e4))} min left` : until(t));
-
-/** Links that are open and files that came in. Asks again while something can still arrive. */
-export function useDrops() {
-  const [d, setD] = useState<Drops | null>(null), load = () => filesApi<Drops>("drops").then(setD).catch(() => {}), soon = !!d?.open.length;
-  useEffect(() => { void load(); const see = () => document.visibilityState === "visible" && void load(); document.addEventListener("visibilitychange", see); addEventListener("drop", load); return () => { document.removeEventListener("visibilitychange", see); removeEventListener("drop", load); }; }, []);
-  useEffect(() => { if (!soon) return; const t = setInterval(() => document.visibilityState === "visible" && void load(), 30_000); return () => clearInterval(t); }, [soon]);
-  return { d, load, fresh: d?.got.filter((g) => g.fresh).length ?? 0 };
-}
 
 /** On the Files page: get files from a guest. */
 export function GuestFiles({ d, load, on }: { d: Drops | null; load: () => Promise<void>; on: boolean }) {

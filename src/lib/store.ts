@@ -300,10 +300,21 @@ const saveOutbox = (p: Pending[]) => { try { localStorage.setItem(`outbox:${S.me
 const loadOutbox = (uid: string) => { try { set({ pending: (JSON.parse(localStorage.getItem(`outbox:${uid}`) || "[]") as Pending[]).map((p) => ({ ...p, state: p.state })) }); } catch { /* nothing saved */ } };
 const patchPending = (cid: string, p: Partial<Pending> | null) => { const n = p ? S.pending.map((x) => (x.cid === cid ? { ...x, ...p } : x)) : S.pending.filter((x) => x.cid !== cid); saveOutbox(n); set({ pending: n }); };
 
+/** A message that asks somebody to play: the words, the link, the game, and "cup" for a tournament. */
+export const DARE = /^([^\n]{1,160})\n(https?:\/\/[^\s/]+\/g\/([A-Za-z0-9_-]{22}))#dare=([a-z]{2,20})(\.cup)?$/;
+/** The words of it alone, also where the rest was cut off. */
+export const noLink = (body: string) => body.replace(/\nhttps?:\/\/[^\s/]+\/g\/\S*$/, "");
+/** Asks a whole group, in the group. */
+export const darePeople = (chat: string, words: string, id: string, game: string) => sendText(chat, `${words}\n${location.origin}/g/${id}#dare=${game}`, null);
+/** Writes it into the chat with each of them. The chats are made if there are none yet, but not opened. */
+export async function sendDare(users: string[], words: string, id: string, game: string, cup = false) {
+  for (const u of users) { const c = Object.values(S.chats).find((x) => x.kind === "direct" && !x.self && x.members.some((m) => m.u === u)) ?? (await rpc<Chat>("start_direct", { p_user: u })); if (!S.chats[c.id]) set({ chats: { ...S.chats, [c.id]: c } }); sendText(c.id, `${words}\n${location.origin}/g/${id}#dare=${game}${cup ? ".cup" : ""}`, null); }
+}
 async function deliver(p: Pending) {
   const m = await rpc<Msg>("send_message", { p_chat: p.chat, p_client: p.cid, p_kind: p.kind, p_body: p.body, p_file: p.file, p_reply: p.reply?.id ?? null, p_fwd: p.fwd });
   apply(m); patchPending(p.cid, null);
-  if (S.chats[p.chat]?.members.length > 1) gate("push", { id: m.id }).catch(() => {});
+  // Somebody who is asked to play already gets the notification of the game.
+  if (S.chats[p.chat]?.members.length > 1 && !(DARE.test(p.body) && !p.fwd && S.chats[p.chat].kind === "direct")) gate("push", { id: m.id }).catch(() => {});
 }
 let flushing = false, flushT = 0;
 /** Sends waiting text in order, one at a time, and keeps trying while offline. */

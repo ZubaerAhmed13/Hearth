@@ -1,5 +1,5 @@
 // Opens the app offline and shows notifications when it is closed.
-const V = "hearth-12";
+const V = "hearth-13";
 self.addEventListener("install", (e) => e.waitUntil(caches.open(V).then((c) => c.add("/")).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== V).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
@@ -16,7 +16,7 @@ self.addEventListener("push", (e) => {
   const rings = d.call === "ringing", tag = d.call ? "call-" + d.chat : d.meet ? "meet-" + d.meet : d.game ? "game-" + d.game : d.files ? "files" : d.chat || "hearth";
   e.waitUntil(self.clients.matchAll({ type: "window" }).then((w) => {
     if (w.some((c) => c.visibilityState === "visible" && c.focused)) return;
-    return self.registration.showNotification(d.title || "Hearth", { body: d.body || "New message", tag, renotify: true, requireInteraction: rings, vibrate: rings ? [600, 300, 600, 300, 600, 300, 600, 300, 600, 300, 600] : [120], icon: "/icon-192.png", badge: "/icon-192.png", data: { chat: d.chat, meet: d.off ? "" : d.meet, game: d.game, files: d.files } });
+    return self.registration.showNotification(d.title || "Hearth", { body: (d.body || "").replace(/\nhttps?:\/\/[^\s/]+\/g\/\S*$/, "") || "New message", tag, renotify: true, requireInteraction: rings, vibrate: rings ? [600, 300, 600, 300, 600, 300, 600, 300, 600, 300, 600] : [120], icon: "/icon-192.png", badge: "/icon-192.png", data: { chat: d.chat, meet: d.off ? "" : d.meet, game: d.game, files: d.files } });
   }));
 });
 self.addEventListener("notificationclick", (e) => {
