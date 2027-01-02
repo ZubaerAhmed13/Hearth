@@ -33,10 +33,10 @@ function put(url: string, blob: Blob, onBytes: (n: number) => void, signal: Abor
 }
 
 /** Sends a file in pieces, three at a time. Each piece is retried, and a link upload can continue after the page is reloaded. */
-export function upload(file: Blob, name: string, pool: "chat" | "link", onProgress: (p: number) => void, days = 3, life: { keep?: number; once?: boolean } = {}): Upload {
+export function upload(file: Blob, name: string, pool: "chat" | "link", onProgress: (p: number) => void, days = 3, { guest, ...life }: { keep?: number; once?: boolean; /** Somebody without an account, who has a link from a member. */ guest?: { code: string; pin: string; from: string } } = {}): Upload {
   const ctl = new AbortController();
   let ticket: Ticket | null = null;
-  const memo = pool === "link" && file instanceof File ? `up:${file.name}:${file.size}:${file.lastModified}` : null;
+  const memo = pool === "link" && file instanceof File ? `up:${guest ? guest.code.slice(0, 12) : ""}${file.name}:${file.size}:${file.lastModified}` : null;
 
   const patient = async <T,>(f: () => Promise<T>): Promise<T> => {
     for (let i = 0; ; i++) {
@@ -60,7 +60,7 @@ export function upload(file: Blob, name: string, pool: "chat" | "link", onProgre
         } catch (e) { if ((e as ApiError).retry) throw e; localStorage.removeItem(memo); }
       }
       if (!ticket) {
-        ticket = await patient(() => filesApi<Ticket>("files", { method: "POST", body: { pool, name, size: file.size, mime: file.type || "application/octet-stream", days, ...life } }));
+        ticket = await patient(() => guest ? filesApi<Ticket>("drop", { method: "POST", headers: { "x-code": guest.code }, body: { pin: guest.pin, from: guest.from, name, size: file.size, mime: file.type || "application/octet-stream" } }, false) : filesApi<Ticket>("files", { method: "POST", body: { pool, name, size: file.size, mime: file.type || "application/octet-stream", days, ...life } }));
         if (memo) localStorage.setItem(memo, JSON.stringify(ticket));
       }
       const t = ticket!, live = new Map<number, number>();
@@ -184,7 +184,7 @@ export class Recorder {
   }
 }
 
-export const size = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`);
+export const size = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")} GB`);
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Saves something that was made here to this device. */

@@ -5,26 +5,27 @@ import { LINK_MAX, type Upload, fileUrl, size, upload } from "../lib/files";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, copy, tint, until, when } from "./bits";
 import { Profile } from "./Info";
 import { Manage } from "./Manage";
+import { GuestFiles, type useDrops } from "./Drops";
 import { Devices, Fresh } from "./Security";
 import { Appearance, Privacy, Sounds, Stars } from "./Personal";
 
 type Stored = { id: string; name: string; size: number; mime: string; created: number; expires: number | null; downloads: number; by: string; mine: boolean };
-type Usage = Record<"chat" | "link" | "writes" | "reads" | "meet", { used: number; cap: number }> & { links: Stored[]; big: Stored[] };
+type Usage = Record<"chat" | "link" | "writes" | "reads" | "meet", { used: number; cap: number }> & { links: Stored[]; big: Stored[]; drops: { id: string; by: string; mine: boolean; until: number; files: number; got: number }[] };
 /** Members only get their own shared files. How full Hearth is, only the manager sees. */
 type Mine = { links: Stored[] } & Partial<Usage>;
-const useUsage = () => { const [u, setU] = useState<Mine | null>(null), [err, setErr] = useState(""); const load = () => filesApi<Mine>("storage").then((x) => { setU(x); setErr(""); }).catch((e) => setErr(words(e))); useEffect(() => { load(); }, []); return { u, err, load }; };
+const useUsage = () => { const [u, setU] = useState<Mine | null>(null), [err, setErr] = useState(""); const load = () => filesApi<Mine>("storage").then((x) => { setU(x); setErr(""); }).catch((e) => setErr(words(e))); useEffect(() => { load(); addEventListener("files", load); return () => removeEventListener("files", load); }, []); return { u, err, load }; };
 const Meter = ({ label, m, bytes }: { label: string; m: { used: number; cap: number }; bytes?: boolean }) => <div className="meter"><div><b>{label}</b><span>{bytes ? `${size(m.used)} of ${size(m.cap)}` : `${m.used.toLocaleString()} of ${m.cap.toLocaleString()}`}</span></div><meter min={0} max={m.cap} high={m.cap * 0.85} value={m.used} aria-label={label} /></div>;
 /** A full page behind one of the tabs. */
 const Page = ({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) => <main className="page" aria-label={title}><div className="page-in"><header className="ph"><h1>{title}</h1>{sub && <p>{sub}</p>}</header>{children}</div></main>;
 const fileKind = (m: string, n: string) => (/^image\//.test(m) ? ["image", "a1"] : /^video\//.test(m) || /\.(mkv|avi|mov|mp4)$/i.test(n) ? ["video", "a2"] : /^audio\//.test(m) ? ["mic", "a4"] : ["file", "a3"]);
-const FileIcon = ({ f }: { f: { mime: string; name: string } }) => { const [n, c] = fileKind(f.mime, f.name); return <i className={`ai ${c}`}><Icon n={n} w="fill" /></i>; };
+export const FileIcon = ({ f }: { f: { mime: string; name: string } }) => { const [n, c] = fileKind(f.mime, f.name); return <i className={`ai ${c}`}><Icon n={n} w="fill" /></i>; };
 
 export async function shareText(text: string, url: string) {
   if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ text, url }); return; } catch (e: any) { if (e.name === "AbortError") return; } }
   toast((await copy(url)) ? "Link copied" : "Copying is not allowed here. Select the link and copy it.");
 }
 
-export function FilesPage() {
+export function FilesPage({ drops, on }: { drops: ReturnType<typeof useDrops>; on: boolean }) {
   const { u, err, load } = useUsage(), [days, setDays] = useState(3), [up, setUp] = useState<{ name: string; size: number; p: number; rate: number } | null>(null), [bad, setBad] = useState(""), [done, setDone] = useState<string | null>(null), [ask, setAsk] = useState<Stored | null>(null), [over, setOver] = useState(false);
   const job = useRef<Upload | null>(null), last = useRef<File | null>(null), inp = useRef<HTMLInputElement>(null);
   const go = async (f?: File | null) => {
@@ -47,6 +48,7 @@ export function FilesPage() {
         <input ref={inp} type="file" hidden onChange={(e) => { go(e.target.files?.[0]); e.target.value = ""; }} />
         {bad && <p className="err" role="alert">{bad} {last.current && last.current.size <= LINK_MAX && <button className="lnk" onClick={() => go(last.current)}>Try again</button>}</p>}
       </section>
+      <GuestFiles d={drops.d} load={drops.load} on={on} />
       {err && <p className="err" role="alert">{err}</p>}
       {u && <>{u.link && <Meter label="Space used" m={u.link} bytes />}
         {u.links.length > 0 ? <section className="group"><h2>Shared files</h2><ul>{u.links.map((f) => <li key={f.id} className="rowi"><FileIcon f={f} /><span className="ft"><b>{f.name}</b><small>{size(f.size)}, {until(f.expires!)}{f.downloads ? (f.downloads === 1 ? ", 1 download" : `, ${f.downloads} downloads`) : ""}{f.mine ? "" : `, from ${f.by}`}</small></span><IconBtn n="share" label={`Share link for ${f.name}`} onClick={() => shareText(f.name, `${location.origin}/s/${f.id}`)} /><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul></section> : !up && !done && <p className="note">Files you share show up here until they are deleted.</p>}</>}
@@ -75,6 +77,7 @@ function Storage() {
   if (err) return <p className="err">{err}</p>; if (!u) return <p className="note">Loading…</p>; if (!u.chat || !u.link || !u.meet || !u.writes || !u.reads || !u.big) return null;
   return <><p className="sub">Hearth stops before Cloudflare's free limits are reached. Delete files here to free up space.</p><Meter label="Photos, videos and voice messages" m={u.chat} bytes /><Meter label="Files shared by link" m={u.link} bytes /><Meter label="Meetings this month" m={u.meet} bytes /><details className="moreinfo"><summary>Monthly transfer limits</summary><Meter label="Uploads" m={u.writes} /><Meter label="Downloads" m={u.reads} /></details>
     <h3 className="cap">Largest files in chats</h3>{!u.big.length && <p className="note">Nothing here yet.</p>}<ul className="plain">{u.big.map((f) => <li key={f.id} className="frow">{f.mine && /^image\//.test(f.mime) ? <img src={fileUrl(f)} alt="" loading="lazy" /> : <FileIcon f={f} />}<span className="ft"><b>{f.name}</b><small>{size(f.size)}, {f.by}, {when(f.created)}</small></span><IconBtn n="trash" label={`Delete ${f.name}`} onClick={() => setAsk(f)} /></li>)}</ul>
+    {!!u.drops?.length && <><h3 className="cap">Open links for guests</h3><ul className="plain">{u.drops.map((d) => <li key={d.id} className="frow"><i className="ai a1"><Icon n="link" w="bold" /></i><span className="ft"><b>{d.mine ? "You" : d.by}</b><small>{d.files === 1 ? "1 file" : `${d.files} files`}, {size(d.got)}, {until(d.until)}</small></span><IconBtn n="close" label={`Close the link of ${d.by}`} onClick={() => guard(filesApi(`drops/${d.id}`, { method: "DELETE" }).then(load))} /></li>)}</ul></>}
     {ask && <Confirm title="Delete this file?" text="It disappears from every chat it was sent to, for everyone." yes="Delete" onYes={() => guard(filesApi(`files/${ask.id}`, { method: "DELETE" }).then(load))} onClose={() => setAsk(null)} />}</>;
 }
 

@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.."; export PGPASSWORD=pg; pg_isready -q || { pg_ctlcluster 16 main start; sleep 2; }
 [ -f /tmp/hearth.pids ] && for p in $(cat /tmp/hearth.pids); do kill -- -$p 2>/dev/null; done; sleep 2
 su postgres -c "psql -qc 'drop database if exists hearth with (force)' -c 'create database hearth'"
-psql -h localhost -U postgres hearth -q -v ON_ERROR_STOP=1 -f test/stub.sql -f supabase/001_schema.sql $([ -z "$OLD_DB" ] && echo "-f supabase/002_calls_and_more.sql -f supabase/003_personal.sql" && [ -z "$V3" ] && echo "-f supabase/004_circles_and_security.sql" && [ -z "$V4" ] && echo "-f supabase/005_calls_and_meetings.sql" && [ -z "$V5" ] && echo "-f supabase/006_games.sql")
+psql -h localhost -U postgres hearth -q -v ON_ERROR_STOP=1 -f test/stub.sql -f supabase/001_schema.sql $([ -z "$OLD_DB" ] && echo "-f supabase/002_calls_and_more.sql -f supabase/003_personal.sql" && [ -z "$V3" ] && echo "-f supabase/004_circles_and_security.sql" && [ -z "$V4" ] && echo "-f supabase/005_calls_and_meetings.sql" && [ -z "$V5" ] && echo "-f supabase/006_games.sql" && [ -z "$V6" ] && echo "-f supabase/007_guest_files.sql")
 psql -h localhost -U postgres hearth -qc "insert into app.invites(code_hash,kind,max_uses,expires_at) values (app.hash('$(printf 'a%.0s' {1..32})'),'join',1,now()+interval '1 day')"
 # EASY=1: everyone invited without a circle lands in one, as the older tests expect.
 [ -n "$EASY" ] && psql -h localhost -U postgres hearth -qc "create function app.easy() returns trigger language plpgsql as \$\$ begin if new.circles = '{}' then new.circles := array(select id from app.circles where name='Family'); end if; return new; end \$\$; create trigger easy before insert on app.invites for each row execute function app.easy()"

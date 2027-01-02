@@ -27,6 +27,12 @@ const WORDS: Record<string, string> = {
   meet_full: "The free meeting time for this month is used up. Meetings work again on the 1st.",
   too_many: "You have 40 meetings already. Delete one first.",
   bad_time: "That time doesn't work. Pick a time in the future.",
+  drop_over: "This link is closed now.",
+  bad_pin: "That PIN is not right. Check it and try again.",
+  no_programs: "Programs can't be sent here.",
+  drop_big: "That is more than this link allows.",
+  drop_count: "This link doesn't take more files.",
+  many_drops: "You have five open links already. Close one first.",
   too_big: "This file is too big. The limit is 3 GB.",
   empty_file: "This file is empty.",
   busy: "The file service is not available right now. Try again later.",
@@ -93,8 +99,8 @@ export const token = async () => (await supa.auth.getSession()).data.session?.ac
 export async function filePass(): Promise<boolean> { const t = await token(); return t ? fetch("/api/session", { method: "POST", headers: { authorization: `Bearer ${t}` } }).then((r) => r.ok, () => false) : false; }
 export const dropPass = () => fetch("/api/session", { method: "DELETE" }).catch(() => {});
 export const deviceName = (a: string) => `${/Edg/.test(a) ? "Edge" : /Firefox|FxiOS/.test(a) ? "Firefox" : /Chrome|CriOS/.test(a) ? "Chrome" : /Safari/.test(a) ? "Safari" : "Browser"} on ${/TV|Tizen|Web0S/i.test(a) ? "TV" : /Android/.test(a) ? "Android" : /iPhone|iPad/.test(a) ? "iPhone or iPad" : /Mac/.test(a) ? "Mac" : /Windows/.test(a) ? "Windows" : /Linux|CrOS/.test(a) ? "Linux" : "a computer"}`;
-export async function filesApi<T = any>(path: string, init: { method?: string; body?: unknown } = {}, signedIn = true): Promise<T> {
-  const headers: Record<string, string> = {};
+export async function filesApi<T = any>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}, signedIn = true): Promise<T> {
+  const headers: Record<string, string> = { ...init.headers };
   if (signedIn) headers.authorization = `Bearer ${(await supa.auth.getSession()).data.session?.access_token ?? ""}`;
   if (init.body) headers["content-type"] = "application/json";
   let r: Response;

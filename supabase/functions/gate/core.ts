@@ -143,6 +143,13 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone });
         return out({ sent });
       }
+      // A guest has sent a file to a member. The member hears about it, at most once a minute.
+      case "drop": {
+        const p = await rpc("svc_drop_due", { p_id: str(b.id, 40) }); if (!p?.list?.length) return out({ sent: 0 });
+        const keys = await vapid(rpc, env), body = JSON.stringify({ title: "Files", body: "A guest has sent you a file", files: 1 }), gone: string[] = []; let sent = 0;
+        await Promise.all(p.list.map(async (s: any) => { const st = await env.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, keys, 86400).catch(() => 0); if (st === 404 || st === 410) gone.push(s.endpoint); else if (st >= 200 && st < 300) sent++; }));
+        if (gone.length) await rpc("svc_push_gone", { p_endpoints: gone }); return out({ sent });
+      }
       // Who is asking, read from the server and not from the request.
       case "signin": {
         const c = await asker(); if (!c) return fail("not_signed_in", 401);

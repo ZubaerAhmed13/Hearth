@@ -1,7 +1,7 @@
 // The manager's tools. Everything in here is checked again by the server.
 import { useEffect, useState } from "react";
 import { type Circle, type Member, deleteAccount, get, guard, resync, toast, useStore } from "../lib/store";
-import { deviceName, gate, rpc, words } from "../lib/api";
+import { deviceName, filesApi, gate, rpc, words } from "../lib/api";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, until, when } from "./bits";
 import { Fresh } from "./Security";
 import { shareText } from "./Settings";
@@ -25,7 +25,7 @@ function People({ boss }: { boss: boolean }) {
       {who === m.id && <div className="opts in">{boss && <button className="btn small" onClick={() => setAct({ k: "circles", m })}>Circles</button>}{boss && !m.disabled && <button className="btn small ghost" onClick={() => reset(m.id)}>Reset password</button>}{boss && <button className="btn small ghost" onClick={() => setAct({ k: "rights", m })}>Helper rights</button>}{boss && m.code && <button className="btn small ghost" onClick={() => setAct({ k: "code", m })}>Remove code</button>}<button className={`btn small ghost ${m.disabled ? "" : "red"}`} onClick={() => (m.disabled ? guard(rpc("set_disabled", { p_user: m.id, p_on: false })) : setAct({ k: "pause", m }))}>{m.disabled ? "Give access" : "Remove access"}</button>{boss && <button className="btn small ghost red" onClick={() => setAct({ k: "delete", m })}>Delete account</button>}</div>}</li>; })}</ul>
     {act?.k === "circles" && <PersonCircles m={act.m} onClose={() => { setAct(null); setWho(null); }} />}{act?.k === "rights" && <Rights m={act.m} onClose={() => setAct(null)} />}
     {act?.k === "code" && <Confirm title={`Remove the code for ${act.m.name}?`} text="Do this only if they lost their phone and their recovery codes, and you are sure it is really them. Their password alone then works again." yes="Remove code" onClose={() => setAct(null)} onYes={() => guard(gate("clear_code", { user: act.m.id })).then((r) => { if (r) { toast("The code was removed"); resync().catch(() => {}); } })} />}
-    {act?.k === "pause" && <Confirm title={`Remove access for ${act.m.name}?`} text="They are signed out everywhere and can't come back until you allow it. Their messages stay." yes="Remove access" onYes={() => guard(rpc("set_disabled", { p_user: act.m.id, p_on: true }))} onClose={() => setAct(null)} />}
+    {act?.k === "pause" && <Confirm title={`Remove access for ${act.m.name}?`} text="They are signed out everywhere and can't come back until you allow it. Their messages stay." yes="Remove access" onYes={() => guard(rpc("set_disabled", { p_user: act.m.id, p_on: true }).then(() => filesApi(`drops/of/${act.m.id}`, { method: "DELETE" }).catch(() => {})))} onClose={() => setAct(null)} />}
     {act?.k === "delete" && <DeleteAccount id={act.m.id} name={act.m.name} onClose={() => { setAct(null); setWho(null); }} />}</>;
 }
 function PersonCircles({ m, onClose }: { m: Member; onClose: () => void }) {

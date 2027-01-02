@@ -145,6 +145,7 @@ function onEvent(ev: string, p: any) {
     case "signin": if (p.session !== S.session) set({ alert: p.agent || "" }); break;
     case "out": if (p.sessions?.includes(S.session)) { toast("You were signed out on this device."); signOut(); } break;
     case "meet": set({ meetAt: S.meetAt + 1, ...(["invite", "changed", "cancelled", "now", "soon"].includes(p.kind) ? { soon: p } : S.soon?.room === p.room && p.kind === "gone" ? { soon: null } : {}) }); break;
+    case "drop": dispatchEvent(new Event("drop")); toast("A guest has sent you a file"); break;
     case "game": set({ gameAt: S.gameAt + 1, gameCall: S.game && "id" in S.game && S.game.id === p.id ? null : p }); break;
     case "gone": dropChat(p.chat); break;
     case "kicked": signOut(); break;
@@ -212,7 +213,7 @@ export async function start() {
   let hid = 0; document.addEventListener("visibilitychange", () => { if (!visible()) hid = window.setTimeout(lock, 20_000); else clearTimeout(hid); });
   // If the live connection is down, keep checking so messages still arrive.
   setInterval(() => { if (S.phase === "in" && !S.live && visible()) { resync().catch(() => {}); flush(); } }, 10_000);
-  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) openChat(e.data.open); else if (/^[A-Za-z0-9_-]{22}$/.test(e.data?.game ?? "")) set({ game: { id: e.data.game } }); });
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.files) dispatchEvent(new Event("gofiles")); else if (e.data?.open) openChat(e.data.open); else if (/^[A-Za-z0-9_-]{22}$/.test(e.data?.game ?? "")) set({ game: { id: e.data.game } }); });
 }
 /** Messages whose time is over leave the screen at once. The server deletes them as well. */
 function expire() {
