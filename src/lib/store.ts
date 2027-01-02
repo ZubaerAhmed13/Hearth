@@ -31,6 +31,7 @@ export type State = {
   /** It also knows lists, archive, stars, pins, disappearing messages and privacy. */
   plus: boolean; prefs: Prefs; privacy: { seen: boolean; read: boolean }; stars: Record<number, true>;
   /** It knows circles and two-step verification. Circles are only sent to the person who manages Hearth. */
+  /** It can make backups. */ saves: boolean;
   safe: boolean; circles: Circle[]; session: string; /** Goes up when the pass for photos was renewed. */ pass: number; /** A new sign-in to this account on another device. */ alert: string | null;
   /** Chats or messages that are picked, the part of the chat list that is open, and whether locked chats may be shown. */
   sel: { kind: "chat" | "msg"; ids: string[]; at?: { x: number; y: number } } | null; goto: number | null; folder: "" | "archived" | "locked"; unlocked: boolean;
@@ -44,7 +45,7 @@ export type State = {
 export type Ongoing = { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null };
 export type Soon = { kind: "invite" | "changed" | "cancelled" | "now" | "soon"; room: string; title: string; from: string; next: number | null };
 export type GameCall = { kind: "call" | "soon"; id: string; game: string; from: string; at: number | null };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null, games: false, gameAt: 0, gameCall: null, game: null, shared: null };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, saves: false, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null, games: false, gameAt: 0, gameCall: null, game: null, shared: null };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
@@ -182,7 +183,7 @@ export function resync(): Promise<void> {
       rev = b.rev; lastSync = Date.now(); if (b.now) skew = b.now - Date.now();
       // Messages that arrived while the list was on its way are newer than the list.
       for (const id in chats) { const l = S.chats[id]?.last; if (l && !(l.exp && l.exp <= now()) && (!chats[id].last || l.id > chats[id].last!.id)) chats[id] = { ...chats[id], last: l, unread: Math.max(chats[id].unread, S.chats[id].unread) }; }
-      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, meets: b.v >= 5, games: b.v >= 6, meetAt: S.meetAt + 1, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
+      set({ phase: "in", me: b.me, members, chats, vapid: b.vapid, ready: !!b.now, plus: b.v >= 3, ...(b.v >= 3 ? { prefs: b.prefs, privacy: b.privacy, stars: Object.fromEntries(b.stars.map((x: number) => [x, true])) } : {}), safe: b.v >= 4, meets: b.v >= 5, games: b.v >= 6, saves: b.v >= 8, meetAt: S.meetAt + 1, circles: b.circles ?? [], session: b.session ?? "", loadError: null, active: S.active && chats[S.active] ? S.active : null });
       if (b.v >= 3) paint(b.prefs);
       if (b.fresh) gate("signin").catch(() => {});
       if (b.ringing) phone(b.ringing); else if (S.ring) set({ ring: null });

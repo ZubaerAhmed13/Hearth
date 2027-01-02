@@ -10,6 +10,8 @@ export { Room } from "./room";
 export { Arcade } from "./arcade";
 export { Table } from "./table";
 export { Cup } from "./cup";
+import { type Ask, type Keeper, keeperOf } from "./keeper";
+export { Keeper } from "./keeper";
 
 export interface Env {
   FILES: R2Bucket;
@@ -18,6 +20,7 @@ export interface Env {
   TABLE: DurableObjectNamespace<Table>;
   ARCADE: DurableObjectNamespace<Arcade>;
   CUP: DurableObjectNamespace<Cup>;
+  KEEPER: DurableObjectNamespace<Keeper>;
   CALLS_APP_ID?: string;
   CALLS_SECRET?: string;
   CALLS_URL?: string; // only for tests
@@ -30,7 +33,7 @@ export interface Env {
 }
 
 // Cloudflare R2 free tier: 10 GB stored, 1,000,000 writes, 10,000,000 reads a month.
-// These stay under it on purpose. Raising them can cost money.
+// These stay under it on purpose. Raising them can cost money. What is left, 0.15 GB of it, is for the backups (keeper.ts).
 const GB = 1_000_000_000;
 // Captions: Workers AI gives 10,000 units a day for free, and one minute of speech costs about 47. This stops at 180 minutes a day.
 // Meetings: Cloudflare Realtime sends 1,000 GB a month for free. The count here is on the high side, and stops at 800.
@@ -93,6 +96,8 @@ export class Vault extends DurableObject<Env> {
     this.sql.exec(`insert into meter(month, ${kind}) values(?, ?) on conflict(month) do update set ${kind} = ${kind} + excluded.${kind}`, this.month(), n);
     return true;
   }
+  /** For the backups, which share the same free limits. */
+  pay(kind: "writes" | "reads", n: number) { return this.spend(kind, n); }
   private get(fid: string) { return this.sql.exec<Row>("select * from files where id=?", fid).toArray()[0]; }
   private key(f: Row) { return `${f.pool}/${f.id}`; }
 
@@ -344,6 +349,8 @@ export type Pass = { id: string; name: string; avatar?: string | null; call: boo
 const ask = (fn: string, t: string, args: object, env: Env) => fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify(args) });
 export async function passByToken(t: string, room: string, env: Env): Promise<Pass | null> { const r = await ask("room_pass", t, { p_room: room }, env); if (!r.ok) return null; const p = (await r.json()) as Pass | null; return p?.id ? p : null; }
 
+const sqlError = async (r: Response) => { const d = (await r.json().catch(() => ({}))) as any; return json({ error: /^[a-z_]{3,30}$/.test(d?.message ?? "") ? d.message : "server_error" }, r.status === 401 || r.status === 403 ? 403 : 400); };
+
 const tellDrop = (id: string, env: Env) => fetch(`${env.SUPABASE_URL}/functions/v1/gate`, { method: "POST", headers: { apikey: env.SUPABASE_KEY, "content-type": "application/json" }, body: JSON.stringify({ a: "drop", id }) }).then(() => {}).catch((e) => console.error("drop", e));
 
 /** Somebody who plays, and the people they may know. */
@@ -394,6 +401,29 @@ async function mayOpen(m: Member, t: string, fid: string, env: Env): Promise<boo
 }
 const INLINE = /^(image\/(jpeg|png|webp|gif|avif)|video\/(mp4|webm|quicktime|ogg)|audio\/[a-z0-9.+-]+)$/;
 
+/** Backups belong to the manager alone. What changes something in the database is asked there with the manager's own sign-in and a fresh code. */
+async function backup(req: Request, p: string[], env: Env): Promise<Response> {
+  const k = keeperOf(env), post = req.method === "POST";
+  if (p[2] === "mark" && req.method === "GET") return json({ mark: await k.mark() }); // for building Hearth again from nothing, see supabase/REBUILD.md
+  if (p[2] === "rebuild" && post) return reply(await k.rebuild());
+  const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", m = await memberByToken(t, env);
+  if (!m) return json({ error: "not_signed_in" }, 401);
+  if (!m.owner) return json({ error: "not_yours" }, 403);
+  const asked = async (fn: string, args: object) => { const r = await ask(fn, t, args, env); return r.ok ? null : sqlError(r); };
+  if (!p[2] && req.method === "GET") return json(await k.state());
+  if (p[2] === "on" && post) return (await asked("backup_on", { p_mark: await k.prepare() })) ?? reply(await k.begin());
+  if (p[2] === "off" && post) return (await asked("backup_off", {})) ?? reply(await k.stop());
+  if (p[2] === "now" && post) return reply(await k.now());
+  const id = p[3] ?? ""; if (!/^[\d-]{11}[0-9a-f]{12}$/.test(id)) return json({ error: "not_found" }, 404);
+  if (p[2] === "copy" && !p[4] && req.method === "GET") return reply(await k.missing(id));
+  if (p[2] === "copy" && p[4] === "check" && post) return reply(await k.check(id));
+  if (p[2] === "copy" && p[4] === "restore" && post) {
+    const b = ((await req.json().catch(() => null)) ?? {}) as Ask, people = (Array.isArray(b.people) ? b.people : []).map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x)).slice(0, 200), everything = b.everything === true; if ((await k.state()).job) return json({ error: "busy" }, 409);
+    return (await asked("restore_open", { p_people: people, p_everything: everything })) ?? reply(await k.restore(id));
+  }
+  return json({ error: "not_found" }, 404);
+}
+
 export default {
   async fetch(req, env, ctx): Promise<Response> {
     const url = new URL(req.url), p = url.pathname.split("/").filter(Boolean);
@@ -428,7 +458,6 @@ export default {
         const m = await member(req, env);
         if (!m) return json({ error: "not_signed_in" }, 401);
         const t = req.headers.get("authorization")!.replace(/^Bearer /, ""), room = (i: string) => env.ROOM.get(env.ROOM.idFromName(i));
-        const sqlError = async (r: Response) => { const d = (await r.json().catch(() => ({}))) as any; return json({ error: /^[a-z_]{3,30}$/.test(d?.message ?? "") ? d.message : "server_error" }, r.status === 401 || r.status === 403 ? 403 : 400); };
         if (!p[2] && req.method === "GET") {
           const r = await ask("meet_list", t, {}, env); if (!r.ok) return sqlError(r); const list = (await r.json()) as any[], mine = await vault.meetOld(m), all = await vault.meetMany([...list.map((x) => x.room), ...mine.map((x) => x.id)]);
           // Only rooms that are really there. A link made before meetings could be planned is shown like any other.
@@ -454,6 +483,7 @@ export default {
           await ask("meet_cancel", t, { p_room: p[2] }, env); await ping(p[2], env); await room(p[2]).end("ended"); await vault.meetGone(p[2]); return json({ ok: true });
         }
       }
+      if (p[1] === "backup") return await backup(req, p, env);
       if (p[1] === "games") return await games(req, url, p, env, ctx);
       if (p[1] === "members" && p[2] && req.method === "DELETE") {
         const m = await member(req, env);

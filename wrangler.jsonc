@@ -6,8 +6,8 @@
   "assets": { "directory": "dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/f/*"] },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "hearth-files" }],
   "ai": { "binding": "AI" },
-  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }, { "name": "ROOM", "class_name": "Room" }, { "name": "TABLE", "class_name": "Table" }, { "name": "ARCADE", "class_name": "Arcade" }, { "name": "CUP", "class_name": "Cup" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }, { "tag": "v2", "new_sqlite_classes": ["Room"] }, { "tag": "v3", "new_sqlite_classes": ["Table", "Arcade"] }, { "tag": "v4", "new_sqlite_classes": ["Cup"] }],
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }, { "name": "ROOM", "class_name": "Room" }, { "name": "TABLE", "class_name": "Table" }, { "name": "ARCADE", "class_name": "Arcade" }, { "name": "CUP", "class_name": "Cup" }, { "name": "KEEPER", "class_name": "Keeper" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }, { "tag": "v2", "new_sqlite_classes": ["Room"] }, { "tag": "v3", "new_sqlite_classes": ["Table", "Arcade"] }, { "tag": "v4", "new_sqlite_classes": ["Cup"] }, { "tag": "v5", "new_sqlite_classes": ["Keeper"] }],
   "vars": {
     "SUPABASE_URL": "https://wlpejwdyfkmnizmlaqrb.supabase.co",
     "SUPABASE_KEY": "sb_publishable_JGs5gM151ZZPQ5SLWD7Vyg_yGYTIPVX"

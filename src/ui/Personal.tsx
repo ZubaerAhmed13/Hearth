@@ -8,6 +8,7 @@ import { BUBBLES, COLOURS, GROUNDS, HEARTH, type List, type Look, PATTERNS, SCEN
 import { NONE, RING, RINGS, TONE, TONES, hushSample, sample } from "../lib/sound";
 import { preview } from "./Bubble";
 import { TwoStep } from "./Security";
+import { SaveChats } from "./Keep";
 import { Avatar, Confirm, Icon, IconBtn, Sheet, tint, when } from "./bits";
 
 // ------------------------------------------------------------------- looks
@@ -118,11 +119,12 @@ export function Unlock({ onBack }: { onBack: () => void }) {
 
 // ----------------------------------------------------------------- privacy
 export function Privacy() {
-  const p = useStore((s) => s.privacy), pin = useStore((s) => s.prefs.pin), open = useStore((s) => s.unlocked), safe = useStore((s) => s.safe), [set, setSet] = useState(false);
+  const p = useStore((s) => s.privacy), pin = useStore((s) => s.prefs.pin), open = useStore((s) => s.unlocked), safe = useStore((s) => s.safe), [set, setSet] = useState(false), [save, setSave] = useState(false);
   const change = () => (pin && !open ? toast("Open your locked chats first, then change the PIN.") : setSet(true));
   return <><label className="check two"><span><b>Last seen and online</b><small>Others see when you were last here. If you turn this off, you can't see it for others either.</small></span><input type="checkbox" className="sw" checked={p.seen} onChange={(e) => savePrivacy({ ...p, seen: e.target.checked })} /></label>
     <label className="check two"><span><b>Read receipts</b><small>Others see that you read their message. If you turn this off, you can't see it for others either.</small></span><input type="checkbox" className="sw" checked={p.read} onChange={(e) => savePrivacy({ ...p, read: e.target.checked })} /></label>
-    <button className="rowi" onClick={change}><i className="ai a0"><Icon n="lock" w="fill" /></i><span className="ft"><b>{pin ? "Change the PIN for locked chats" : "Set a PIN for locked chats"}</b><small>To lock a chat, press and hold it in your list, then tap More.</small></span><Icon n="right" s={18} /></button>{safe && <TwoStep />}{set && <SetPin onClose={() => setSet(false)} then={() => toast("PIN saved")} />}
+    <button className="rowi" onClick={change}><i className="ai a0"><Icon n="lock" w="fill" /></i><span className="ft"><b>{pin ? "Change the PIN for locked chats" : "Set a PIN for locked chats"}</b><small>To lock a chat, press and hold it in your list, then tap More.</small></span><Icon n="right" s={18} /></button>{safe && <TwoStep />}<button className="rowi" onClick={() => setSave(true)}><i className="ai a4"><Icon n="get" w="fill" /></i><span className="ft"><b>Save my chats</b><small>As a file on this device, that you can read without Hearth.</small></span><Icon n="right" s={18} /></button>{save && <SaveChats onClose={() => setSave(false)} />}{set && <SetPin onClose={() => setSet(false)} then={() => toast("PIN saved")} />}
+    <details className="moreinfo"><summary>Backups</summary><p>If the manager has turned them on, Hearth makes an encrypted copy of all chats every night, so nothing gets lost. Nobody can open these copies in Hearth, not even the manager. They are only there to bring back what is missing. A message or account that is deleted stays in older copies for about four weeks. Disappearing messages and things that can be seen once are never in them.</p></details>
     <details className="moreinfo credits"><summary>Where the sounds of the games come from</summary><p>All of them are recordings that are free for everybody to use (public domain, CC0). Thank you to the people who made them.</p><ul>{SOUNDS_BY.map(([what, by, where]) => <li key={what}><b>{what}</b><small>{by}{where ? `, ${where}` : ""}</small></li>)}</ul></details></>;
 }
 /** Who recorded the sounds of the games, and where they were shared. */

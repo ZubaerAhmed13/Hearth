@@ -4,6 +4,7 @@ import { rpc } from "../lib/api";
 import { squareAvatar, upload } from "../lib/files";
 import { AddToList, ChatLook, ChatSounds, SetPin } from "./Personal";
 import { DeleteChats } from "./ChatList";
+import { SaveChats } from "./Keep";
 import { Avatar, Confirm, Icon, IconBtn, Sheet } from "./bits";
 
 export function PhotoPick({ id, name, value, group, onChange }: { id: string; name: string; value: string | null; group?: boolean; onChange: (v: string | null) => void }) {
@@ -28,7 +29,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
 export function ChatInfo({ c, onClose }: { c: Chat; onClose: () => void }) {
   const me = get().me, admin = c.kind === "group" && c.members.some((m) => m.u === me && m.role === "admin"), o = other(c), members = useStore((s) => s.members);
   const [name, setName] = useState(c.name ?? ""), [add, setAdd] = useState<string[] | null>(null), [ask, setAsk] = useState<null | { title: string; text: string; yes: string; go: () => void }>(null), [who, setWho] = useState<string | null>(null);
-  const plus = useStore((s) => s.plus), pin = useStore((s) => s.prefs.pin), lists = useStore((s) => s.prefs.lists), [about, setAbout] = useState(c.about ?? ""), [sub, setSub] = useState<"" | "look" | "sound" | "list" | "pin" | "del">("");
+  const plus = useStore((s) => s.plus), pin = useStore((s) => s.prefs.pin), lists = useStore((s) => s.prefs.lists), [about, setAbout] = useState(c.about ?? ""), [sub, setSub] = useState<"" | "look" | "sound" | "list" | "pin" | "del" | "save">("");
   const prefs = (muted: boolean, pinned: boolean) => plus ? setChats([c.id], { muted, pinned }) : guard(rpc("chat_prefs", { p_chat: c.id, p_muted: muted, p_pinned: pinned }));
   const Sw = ({ t, on, go, sub }: { t: string; on: boolean; go: (v: boolean) => void; sub?: string }) => <label className={`check ${sub ? "two" : ""}`}><span>{sub ? <b>{t}</b> : t}{sub && <small>{sub}</small>}</span><input type="checkbox" className="sw" checked={on} onChange={(e) => go(e.target.checked)} /></label>;
   const Go = ({ n, k, t, s }: { n: string; k: typeof sub; t: string; s: string }) => <button className="rowi slim" onClick={() => setSub(k)}><Icon n={n} /><span className="ft"><b>{t}</b><small>{s}</small></span><Icon n="right" s={18} /></button>;
@@ -46,10 +47,10 @@ export function ChatInfo({ c, onClose }: { c: Chat; onClose: () => void }) {
           <Sw t="Lock this chat" sub="Hides it behind a PIN" on={!!c.locked} go={(v) => (v ? (pin ? lockIt() : setSub("pin")) : setChats([c.id], { locked: false }))} /></div></>}
       {c.kind === "group" && <><h3 className="cap">{c.members.length} members</h3><ul className="plain">{c.members.map((m) => <li key={m.u} className="person"><Avatar id={m.u} name={realName(m.u)} src={members[m.u]?.avatar} size={40} /><span><b>{nameOf(m.u)}</b>{m.role === "admin" && <small>Admin</small>}</span>{m.u !== me && <IconBtn n="dots" label={`Options for ${nameOf(m.u)}`} onClick={() => setWho(who === m.u ? null : m.u)} />}
         {who === m.u && <div className="opts"><button className="btn small ghost" onClick={() => guard(startDirect(m.u).then(onClose))}>Message</button>{admin && <><button className="btn small ghost" onClick={() => { setWho(null); guard(rpc("set_admin", { p_chat: c.id, p_user: m.u, p_on: m.role !== "admin" })); }}>{m.role === "admin" ? "Remove as admin" : "Make admin"}</button><button className="btn small ghost red" onClick={() => { setWho(null); setAsk({ title: `Remove ${nameOf(m.u)}?`, text: "They will no longer see this group.", yes: "Remove", go: () => guard(rpc("remove_member", { p_chat: c.id, p_user: m.u })) }); }}>Remove</button></>}</div>}</li>)}</ul>{admin && <button className="btn ghost" onClick={() => setAdd([])}>Add people</button>}</>}
-      <div className="stack"><button className="btn ghost red" onClick={() => setAsk({ title: "Clear this chat?", text: "All messages disappear for you. Other people keep them.", yes: "Clear chat", go: () => guard(rpc("clear_chat", { p_chat: c.id })) })}>Clear chat</button>
+      <div className="stack"><button className="btn ghost" onClick={() => setSub("save")}><Icon n="get" />Save this chat</button><button className="btn ghost red" onClick={() => setAsk({ title: "Clear this chat?", text: "All messages disappear for you. Other people keep them.", yes: "Clear chat", go: () => guard(rpc("clear_chat", { p_chat: c.id })) })}>Clear chat</button>
         {c.kind === "group" && <button className="btn ghost red" onClick={() => setAsk({ title: "Leave this group?", text: "You will no longer see its messages.", yes: "Leave", go: () => { onClose(); openChat(null); guard(rpc("remove_member", { p_chat: c.id, p_user: me })); } })}>Leave group</button>}
         <button className="btn danger" onClick={() => setSub("del")}>Delete chat</button></div>
-      {sub === "look" && <ChatLook c={c} onClose={() => setSub("")} />}{sub === "sound" && <ChatSounds c={c} onClose={() => setSub("")} />}{sub === "list" && <AddToList ids={[c.id]} onClose={() => setSub("")} />}{sub === "pin" && <SetPin onClose={() => setSub("")} then={lockIt} />}{sub === "del" && <DeleteChats ids={[c.id]} onClose={() => setSub("")} />}
+      {sub === "look" && <ChatLook c={c} onClose={() => setSub("")} />}{sub === "sound" && <ChatSounds c={c} onClose={() => setSub("")} />}{sub === "list" && <AddToList ids={[c.id]} onClose={() => setSub("")} />}{sub === "pin" && <SetPin onClose={() => setSub("")} then={lockIt} />}{sub === "save" && <SaveChats one={c} onClose={() => setSub("")} />}{sub === "del" && <DeleteChats ids={[c.id]} onClose={() => setSub("")} />}
       {ask && <Confirm title={ask.title} text={ask.text} yes={ask.yes} onYes={ask.go} onClose={() => setAsk(null)} />}
     </Sheet>
   );
