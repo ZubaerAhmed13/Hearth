@@ -1,4 +1,5 @@
 // What calls and meetings share: pictures, sound, and how they are laid out. Everything else is separate.
+import { type Route, ask, callOn, inApp, on, send } from "../lib/app";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { supa } from "../lib/api";
 import { Avatar, Icon, tint } from "../ui/bits";
@@ -24,6 +25,7 @@ export const Sound = ({ s, off }: { s: MediaStream; off?: boolean }) => {
 export type Out = { id: string; name: string; on: boolean; use: () => void };
 /** The places sound can come from. Computers list them as outputs; phones switch them together with the microphone. */
 export async function outputs(call: Call): Promise<Out[]> {
+  if (inApp) { const r = await ask("audio", {}, "audio", 1500), names = { ear: "Phone", speaker: "Speaker", wired: "Headset", blue: "Bluetooth" }; return ((r?.list ?? []) as Route[]).map((d) => ({ id: String(d.id), name: d.name || names[d.kind], on: d.id === r.now, use: () => send("route", { id: d.id }) })); }
   const l = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [], outs = canSink() ? l.filter((d) => d.kind === "audiooutput" && d.deviceId && d.deviceId !== "communications") : [], ins = l.filter((d) => d.kind === "audioinput" && d.deviceId && !["communications", "default"].includes(d.deviceId));
   const word = (t: string, i: number) => (/speakerphone/i.test(t) ? "Speaker" : /earpiece/i.test(t) ? "Phone" : t.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/, "") || `Device ${i + 1}`);
   if (outs.length > 1) return outs.map((d, i) => ({ id: d.deviceId, name: d.deviceId === "default" ? "Automatic" : word(d.label, i), on: (sink || "default") === d.deviceId, use: () => { sink = d.deviceId === "default" ? "" : d.deviceId; sinks.forEach((f) => f()); } }));
@@ -46,6 +48,8 @@ export function useLive(call: Call) {
 /** Buttons in the phone's notification and on a headset. */
 export function useMediaKeys(call: Call, v: View, title: string, end: () => void, pip: () => void) {
   const now = useRef({ v, end, pip }); now.current = { v, end, pip };
+  const seen = v.cam || Object.keys(v.media).some((k) => k.endsWith(":v")), live = v.step !== "ended";
+  useEffect(() => { callOn(call, live ? { name: title, video: seen } : null); }, [call, title, seen, live]); useEffect(() => { const off = on("hang", () => now.current.end()); return () => { off(); callOn(call, null); }; }, [call]);
   useEffect(() => {
     const ms: any = navigator.mediaSession; if (!ms) return; try { ms.metadata = new MediaMetadata({ title, artist: "Hearth", artwork: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }] }); ms.playbackState = "playing"; } catch { /* older browser */ }
     const h: Record<string, () => void> = { hangup: () => now.current.end(), togglemicrophone: () => void call.setMic(!now.current.v.mic), togglecamera: () => void call.setCam(!now.current.v.cam), enterpictureinpicture: () => now.current.pip() };
@@ -56,14 +60,16 @@ export function useMediaKeys(call: Call, v: View, title: string, end: () => void
 }
 /** A small window that stays on top of other apps. It always shows the person who matters most. */
 export function usePip(s: MediaStream | null | undefined, name: string): { can: boolean; on: boolean; go: () => void; el: ReactNode } {
-  const ref = useRef<HTMLVideoElement>(null), [on, setOn] = useState(false), can = !!document.pictureInPictureEnabled && "requestPictureInPicture" in HTMLVideoElement.prototype, card = useRef<MediaStream | null>(null);
+  const ref = useRef<HTMLVideoElement>(null), [on, setOn] = useState(false), can = inApp || (!!document.pictureInPictureEnabled && "requestPictureInPicture" in HTMLVideoElement.prototype), card = useRef<MediaStream | null>(null);
   useEffect(() => {
     const e = ref.current; if (!e || !can) return; if (s) { e.srcObject = s; e.play().catch(() => {}); return; }
     const k = document.createElement("canvas"); k.width = 480; k.height = 360; const c = k.getContext("2d")!, draw = () => { c.fillStyle = "#1e1b33"; c.fillRect(0, 0, 480, 360); c.fillStyle = "#ffd23f"; c.beginPath(); c.arc(240, 150, 74, 0, 7); c.fill(); c.fillStyle = "#1d1b33"; c.font = "700 74px system-ui"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText([...name.trim()][0]?.toUpperCase() ?? "?", 240, 156); c.fillStyle = "#fff"; c.font = "600 30px system-ui"; c.fillText(name.slice(0, 24), 240, 284); };
     draw(); const cs = k.captureStream(2), t = setInterval(draw, 700); card.current = cs; e.srcObject = cs; e.play().catch(() => {}); return () => { clearInterval(t); cs.getTracks().forEach((x) => x.stop()); };
   }, [s, name, can]);
   useEffect(() => { const e = ref.current; if (!e) return; const a = () => setOn(true), b = () => setOn(false); e.addEventListener("enterpictureinpicture", a); e.addEventListener("leavepictureinpicture", b); return () => { e.removeEventListener("enterpictureinpicture", a); e.removeEventListener("leavepictureinpicture", b); if (document.pictureInPictureElement === e) document.exitPictureInPicture().catch(() => {}); }; }, []);
-  const go = useCallback(() => { const e = ref.current; if (!e) return; if (document.pictureInPictureElement === e) document.exitPictureInPicture().catch(() => {}); else e.requestPictureInPicture().catch(() => {}); }, []);
+  // In the app the small window opens by itself when you leave a video call.
+  useEffect(() => { if (!inApp || !s) return; const e = ref.current!, f = () => send("pip", { on: true, w: e.videoWidth || 9, h: e.videoHeight || 16 }); f(); e.addEventListener("resize", f); return () => { e.removeEventListener("resize", f); send("pip", { on: false }); }; }, [s]);
+  const go = useCallback(() => { const e = ref.current; if (!e) return; if (inApp) return send("pip", { on: true, now: true, w: e.videoWidth || 9, h: e.videoHeight || 16 }); if (document.pictureInPictureElement === e) document.exitPictureInPicture().catch(() => {}); else e.requestPictureInPicture().catch(() => {}); }, []);
   return { can, on, go, el: can ? <video ref={ref} className="pipv" muted autoPlay playsInline aria-hidden="true" tabIndex={-1} data-pip /> : null };
 }
 

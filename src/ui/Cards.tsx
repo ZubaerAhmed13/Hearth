@@ -1,4 +1,5 @@
 // Places, contacts, polls, events and calls: how they look in a chat, and how you make one.
+import { download } from "../lib/files";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type CallInfo, type Contact, type Event_, type Msg, type Pending, type Place, type Poll, get, guard, nameOf, realName, sendCard, startCall, startDirect, toast, useStore, vote } from "../lib/store";
 import { Avatar, Icon, IconBtn, Sheet, hhmm } from "./bits";
@@ -7,7 +8,7 @@ import { People } from "./Info";
 
 type M = Msg | Pending;
 const votesOf = (m: M) => ("votes" in m && m.votes) || [], sent = (m: M): m is Msg => !("state" in m);
-function save(name: string, type: string, text: string) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); }
+const save = (name: string, type: string, text: string) => download(new Blob([text], { type }), name);
 
 // ----------------------------------------------------------------- maps
 const T = 256, toX = (lng: number, z: number) => ((lng + 180) / 360) * T * 2 ** z, toY = (lat: number, z: number) => { const s = Math.sin((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * T * 2 ** z; };

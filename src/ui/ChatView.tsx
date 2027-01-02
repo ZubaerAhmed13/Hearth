@@ -217,8 +217,8 @@ export function Find({ chat, onClose, onPick }: { chat: Chat | null; onClose: ()
   return <Sheet title={chat ? "Search in this chat" : "Search messages"} onClose={onClose}><input className="field" autoFocus placeholder="Words or file name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search messages" />{r && !r.length && <p className="note">No messages found.</p>}<ul className="plain scroll">{r?.map((m) => <li key={m.id}><button className="hit" onClick={() => onPick(m)}><b>{nameOf(m.sender)}</b><small>{when(m.at)}</small><span>{preview(m)}</span></button></li>)}</ul></Sheet>;
 }
 
-function SendFiles({ files, name, onClose, onSend, once }: { files: File[]; name: string; once: boolean; onClose: () => void; onSend: (p: Prepared[], cap: string) => void }) {
-  const [asFile, setAsFile] = useState(false), [prep, setPrep] = useState<Prepared[] | null>(null), [cap, setCap] = useState(""), [o1, setO1] = useState(false);
+export function SendFiles({ files, name, onClose, onSend, once, start = "" }: { start?: string; files: File[]; name: string; once: boolean; onClose: () => void; onSend: (p: Prepared[], cap: string) => void }) {
+  const [asFile, setAsFile] = useState(false), [prep, setPrep] = useState<Prepared[] | null>(null), [cap, setCap] = useState(start), [o1, setO1] = useState(false);
   const tooBig = files.find((f) => f.size > LINK_MAX), empty = files.find((f) => !f.size), big = files.some((f) => f.size > CHAT_MAX), pics = files.some((f) => /^(image|video)\//.test(f.type));
   useEffect(() => { let on = true; setPrep(null); (async () => { const out: Prepared[] = []; for (const f of files.slice(0, 20)) out.push(await prepare(f, asFile)); if (on) setPrep(out); })(); return () => { on = false; }; }, [files, asFile]);
   const can1 = once && !asFile && !big && !!prep?.length && prep.every((p) => p.kind === "image" || p.kind === "video");

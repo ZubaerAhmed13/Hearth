@@ -7,6 +7,10 @@ import { Profile } from "./Info";
 import { Manage } from "./Manage";
 import { GuestFiles } from "./Drops";
 import type { useDrops } from "../lib/drops";
+import { PhoneNotes } from "./Phone";
+import { about, inApp } from "../lib/app";
+import { newer } from "../lib/phone";
+import { GetApp } from "./GetApp";
 import { Devices, Fresh } from "./Security";
 import { Appearance, Privacy, Sounds, Stars } from "./Personal";
 
@@ -66,6 +70,9 @@ export function SharePage({ id }: { id: string }) {
 
 const ios = /iPhone|iPad/.test(navigator.userAgent), installed = matchMedia("(display-mode: standalone)").matches;
 function Notify() {
+  return inApp ? <PhoneNotes /> : <WebNotes />;
+}
+function WebNotes() {
   const [st, setSt] = useState<string>("Notification" in window ? Notification.permission : "none"), [on, setOn] = useState(false);
   useEffect(() => { navigator.serviceWorker?.getRegistration().then((r) => r?.pushManager?.getSubscription()).then((s) => setOn(!!s)); }, []);
   const help = st === "none" ? (ios && !installed ? "On iPhone, first add Hearth to your Home Screen: open it in Safari, tap Share, then Add to Home Screen." : "This browser doesn't support notifications.") : st === "denied" ? "Blocked. Allow notifications for this site in your browser settings." : on ? "On for this device" : "Get a message even when Hearth is closed";
@@ -86,10 +93,10 @@ export function YouPage({ devices }: { devices: number }) {
   const me = useStore((s) => s.members[s.me]), plus = useStore((s) => s.plus), safe = useStore((s) => s.safe), [tab, setTab] = useState(""), [out, setOut] = useState(false);
   useEffect(() => { if (devices) setTab("devices"); }, [devices]);
   const Go = ({ k, n, c, title, sub }: { k: string; n: string; c: string; title: string; sub: string }) => <button className="rowi" onClick={() => setTab(k)}><i className={`ai ${c}`}><Icon n={n} w="fill" /></i><span className="ft"><b>{title}</b><small>{sub}</small></span><Icon n="right" s={18} /></button>;
-  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], ...(me.owner ? { storage: ["Storage", <Fresh text="Only you, the manager, see how full Hearth is."><Storage /></Fresh>] as [string, ReactNode] } : {}), people: ["Manage Hearth", <Manage />], devices: ["Devices", <Devices />], look: ["Theme and wallpaper", <Appearance />], sound: ["Ringtones and sounds", <Sounds />], privacy: ["Privacy", <Privacy />], stars: ["Starred messages", <Stars onPick={(m) => { setTab(""); jumpTo(m); }} />] };
+  const pages: Record<string, [string, ReactNode]> = { profile: ["Your profile", <Profile onDone={() => setTab("")} />], ...(me.owner ? { storage: ["Storage", <Fresh text="Only you, the manager, see how full Hearth is."><Storage /></Fresh>] as [string, ReactNode] } : {}), people: ["Manage Hearth", <Manage />], devices: ["Devices", <Devices />], look: ["Theme and wallpaper", <Appearance />], sound: ["Ringtones and sounds", <Sounds />], privacy: ["Privacy", <Privacy />], app: ["Get the app", <GetApp />], stars: ["Starred messages", <Stars onPick={(m) => { setTab(""); jumpTo(m); }} />] };
   return <main className="page" aria-label="You"><div className="page-in">
     <button className="hero" style={tint(me.id)} onClick={() => setTab("profile")}><Avatar id={me.id} name={me.name} src={me.avatar} size={84} /><span className="ht"><h1>{me.name}</h1><p className="un">@{me.username}</p>{me.about && <p>{me.about}</p>}</span><span className="he"><Icon n="edit" w="fill" s={20} /><span className="vh">Edit profile</span></span></button>
-    <section className="group">{(me.owner || !!me.perms?.length) && <Go k="people" n="circles" c="a1" title="Manage Hearth" sub={me.owner ? "People, circles, invites, activity" : "Invites and people"} />}{me.owner && <Go k="storage" n="box" c="a3" title="Storage" sub="Free space and large files" />}<Notify /></section>
+    <section className="group">{(me.owner || !!me.perms?.length) && <Go k="people" n="circles" c="a1" title="Manage Hearth" sub={me.owner ? "People, circles, invites, activity" : "Invites and people"} />}{me.owner && <Go k="storage" n="box" c="a3" title="Storage" sub="Free space and large files" />}<Notify />{!inApp && !installed && <Go k="app" n="device" c="a1" title="Get the app" sub={ios ? "Put Hearth on your home screen" : "For Android. It rings like a phone"} />}{inApp && about && <div className="rowi"><i className="ai a1"><Icon n="device" w="fill" /></i><span className="ft"><b>Hearth for Android</b><small>Version {about.name}</small></span><button className="btn small ghost" onClick={() => void newer().then((x) => { if (x) dispatchEvent(new Event("newapp")); else toast("You have the newest version"); })}>Check for updates</button></div>}</section>
     <section className="group"><Go k="look" n="palette" c="a2" title="Theme and wallpaper" sub={plus ? "Colours, backgrounds, bubbles, text size" : "Light or dark"} />{plus && <><Go k="sound" n="music" c="a1" title="Ringtones and sounds" sub="For calls and new messages" /><Go k="privacy" n="shield" c="a6" title="Privacy" sub="Last seen, receipts, locked chats, two-step" />{safe && <Go k="devices" n="device" c="a4" title="Devices" sub="Where you are signed in" />}<Go k="stars" n="star" c="a5" title="Starred messages" sub="Messages you kept" /></>}</section>
     <section className="group"><div className="rowi top"><i className="ai a2"><Icon n="qr" w="fill" /></i><span className="ft"><b>Use Hearth on a computer or TV</b><small>Open Hearth there, choose “Sign in with your phone”, and scan the code with this phone's camera.</small></span></div><button className="rowi red" onClick={() => setOut(true)}><i className="ai a5"><Icon n="out" /></i><span className="ft"><b>Sign out</b></span></button></section>
   </div>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sun">#ffd23f</color><color name="ink">#1d1b33</color>
+    <style name="Hearth" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/sun</item><item name="android:colorAccent">@color/ink</item><item name="android:statusBarColor">@android:color/transparent</item><item name="android:navigationBarColor">@android:color/transparent</item></style>
+</resources>

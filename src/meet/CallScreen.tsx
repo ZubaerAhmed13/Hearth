@@ -6,6 +6,7 @@ import { Avatar, Icon, tint } from "../ui/bits";
 import { AUDIO, Call, VIDEO } from "./call";
 import { knockTone, tone } from "../lib/sound";
 import { CallRoom } from "./CallRoom";
+import { inApp } from "../lib/app";
 import { Timer, token, useDark } from "./parts";
 
 const WAIT = 45_000;
@@ -82,7 +83,9 @@ const none = () => () => {}, nothing = () => null;
 /** Someone is calling. In the middle of another call it is only a card at the top, so that call isn't covered. */
 export function Incoming({ take, refuse }: { take: (hold?: boolean) => void; refuse: () => void }) {
   const m = useStore((s) => s.ring)!, chat = useStore((s) => s.chats[m.chat]), f = m.file as unknown as CallInfo, busy = useStore((s) => !!s.call), full = useStore((s) => !!s.held), now = useStore((s) => (s.call ? title(s.chats[s.call.chat]) : ""));
-  useEffect(() => (busy ? knockTone() : tone("in", soundOf(m.chat).ring)), [m.id]); useDark(!busy);
+  const [seen, setSeen] = useState(!inApp || document.visibilityState === "visible"); useEffect(() => { const f = () => setSeen(document.visibilityState === "visible"); if (inApp) document.addEventListener("visibilitychange", f); return () => document.removeEventListener("visibilitychange", f); }, []);
+  // While the app is out of sight the phone itself rings.
+  useEffect(() => (!seen ? undefined : busy ? knockTone() : tone("in", soundOf(m.chat).ring)), [m.id, seen]); useDark(!busy);
   const who = realName(m.sender), group = chat?.kind === "group", what = `${f.video ? "Video call" : "Voice call"}${group ? ` in ${title(chat)}` : ""}`, face = <Avatar id={m.sender} name={who} src={get().members[m.sender]?.avatar} size={busy ? 48 : 132} />;
   if (busy) return <div className="second" role="alertdialog" aria-label={`${who} is calling`}><div className="sw1h">{face}<span><b>{who}</b><small>{what}</small></span></div><div className="sb1"><button className="btn no" onClick={refuse}>Decline</button>{!full && <button className="btn wait1" onClick={() => take(true)}>Hold and answer</button>}<button className="btn yes" onClick={() => take()}>End and answer</button></div><p>{full ? `Ends your call with ${now}.` : `You are talking to ${now}.`}</p></div>;
   return <div className="callover in" role="alertdialog" aria-label={`${who} is calling`}><div className="meet call solo" style={tint(m.sender)}><div className="stagearea"><div className="talk1"><div className="who2"><span className="pulse">{face}</span><h1>{who}</h1><p>{what}</p></div></div></div><header className="mh" />

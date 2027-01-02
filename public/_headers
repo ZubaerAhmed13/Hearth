@@ -4,3 +4,10 @@
   X-Frame-Options: DENY
   Permissions-Policy: geolocation=(self), payment=(), camera=(self), microphone=(self), display-capture=(self)
   Content-Security-Policy: default-src 'self'; connect-src 'self' wss://*.workers.dev https://*.supabase.co wss://*.supabase.co; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+/app/*
+  Cache-Control: no-cache
+/app/hearth.apk
+  Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment; filename="Hearth.apk"
+/.well-known/assetlinks.json
+  Content-Type: application/json

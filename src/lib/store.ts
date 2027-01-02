@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { inApp, send } from "./app";
+import { phoneOff, phonePush, pushOn } from "./phone";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { ApiError, dropPass, filePass, filesApi, gate, hooks, rpc, supa, words } from "./api";
 import { type FileInfo, type LinkInfo, type Prepared, type Upload, CHAT_MAX, upload } from "./files";
@@ -37,15 +39,17 @@ export type State = {
   /** The database knows planned meetings and the list of calls. The number goes up when a meeting changed. */
   meets: boolean; meetAt: number; soon: Soon | null;
   /** The database knows invitations to games. */
-  games: boolean; gameAt: number; gameCall: GameCall | null; /** The game on the screen. */ game: import("../games/Games").Open | null;
+  games: boolean; gameAt: number; gameCall: GameCall | null; /** The game on the screen. */ game: import("../games/Games").Open | null; /** What another app handed over, until a chat is picked. */ shared: { text: string; files: { id: string; name: string; size: number; mime: string }[] } | null;
 };
 export type Ongoing = { key: number; chat: string; video: boolean; out: boolean; msg: Msg | null };
 export type Soon = { kind: "invite" | "changed" | "cancelled" | "now" | "soon"; room: string; title: string; from: string; next: number | null };
 export type GameCall = { kind: "call" | "soon"; id: string; game: string; from: string; at: number | null };
-const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null, games: false, gameAt: 0, gameCall: null, game: null };
+const blank: State = { phase: "loading", me: "", members: {}, chats: {}, msgs: {}, end: {}, pending: [], typing: {}, live: false, active: null, toast: null, vapid: null, loadError: null, ready: false, plus: false, prefs: {}, privacy: { seen: true, read: true }, stars: {}, safe: false, circles: [], session: "", pass: 0, alert: null, sel: null, goto: null, folder: "", unlocked: false, ring: null, call: null, held: null, small: false, meets: false, meetAt: 0, soon: null, games: false, gameAt: 0, gameCall: null, game: null, shared: null };
 let S: State = blank;
 const subs = new Set<() => void>();
 export const get = () => S;
+/** Calls back after every change. */
+export const watch = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const set = (p: Partial<State>) => { S = { ...S, ...p }; subs.forEach((f) => f()); };
 export const useStore = <T,>(sel: (s: State) => T) => useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => sel(S));
 
@@ -82,7 +86,7 @@ function phone(m: Msg) {
   else if (S.ring?.id === m.id) { clearTimeout(ringT); set({ ring: null }); hush(m.chat); }
 }
 /** Takes the "incoming call" notification away. */
-const hush = (chat: string) => navigator.serviceWorker?.getRegistration().then((r) => r?.getNotifications({ tag: `call-${chat}` })).then((l) => l?.forEach((n) => n.close())).catch(() => {});
+const hush = (chat: string) => inApp ? send("hush", { chat }) : navigator.serviceWorker?.getRegistration().then((r) => r?.getNotifications({ tag: `call-${chat}` })).then((l) => l?.forEach((n) => n.close())).catch(() => {});
 
 function apply(m: Msg) {
   if (m.kind === "call") phone(m);
@@ -117,7 +121,7 @@ export function soundOf(chat: string) {
 export const colourOf = (c: Chat) => c.look?.c || S.prefs.lists?.find((x) => x.c && x.chats.includes(c.id))?.c || "";
 function heard(m: Msg) {
   const c = S.chats[m.chat]; if (!c || c.muted || c.archived || S.prefs.quiet || S.call || m.kind === "system" || m.kind === "call") return;
-  if (!visible() && "Notification" in window && Notification.permission === "granted") return; // the phone makes its own sound then
+  if (!visible() && (inApp ? pushOn() : "Notification" in window && Notification.permission === "granted")) return; // the phone makes its own sound then
   ding(soundOf(m.chat).tone, visible() && S.active === m.chat);
 }
 
@@ -251,13 +255,13 @@ async function enter(uid: string) {
 function reset() { if (ch) supa.removeChannel(ch); ch = null; rev = 0; S = { ...blank, phase: "out", toast: S.toast }; paint({}); subs.forEach((f) => f()); }
 export async function signOut() {
   if (S.me) localStorage.removeItem(`outbox:${S.me}`);
-  try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await rpc("drop_push", { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch { /* notifications were never on */ }
+  if (inApp) await phoneOff(); else try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await rpc("drop_push", { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch { /* notifications were never on */ }
   await dropPass(); await supa.auth.signOut({ scope: "local" }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ actions
 export function openChat(id: string | null) {
-  if (id && !S.chats[id]) return;
+  if (id && !S.chats[id]) return; if (id && inApp) send("hush", { chat: id });
   set({ active: id, sel: S.sel?.kind === "msg" ? null : S.sel });
   if (id && !S.msgs[id]) guard(loadMore(id));
 }
@@ -415,6 +419,7 @@ export async function deleteAccount(u: string, wipe: boolean) {
 }
 
 export async function enablePush(): Promise<boolean> {
+  if (inApp) { const no = await phonePush(S.vapid || (await gate("vapid")).key, true); if (no && no !== "blocked") throw new Error(no); return !no; }
   const reg = await navigator.serviceWorker?.ready;
   if (!reg?.pushManager) return false;
   if ((await Notification.requestPermission()) !== "granted") return false;

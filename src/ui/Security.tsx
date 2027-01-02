@@ -1,4 +1,5 @@
 // Two-step verification, recovery codes, devices and sign-in alerts.
+import { download } from "../lib/files";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { closeAlert, get, guard, toast, useStore } from "../lib/store";
 import { ApiError, deviceName, gate, rpc, supa, words } from "../lib/api";
@@ -48,7 +49,7 @@ export function SetUp({ then }: { then: () => void }) {
 }
 function Codes({ list, done }: { list: string[]; done: () => void }) {
   const [sure, setSure] = useState(false), text = `Hearth recovery codes\n${list.join("\n")}`;
-  const save = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" })); a.download = "hearth-recovery-codes.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const save = () => download(new Blob([text], { type: "text/plain" }), "hearth-recovery-codes.txt");
   return <div className="stack"><h3 className="cap">Keep these recovery codes</h3><p>If you lose your phone, one of these codes lets you in. Each works once. Don't keep them in Hearth.</p><ul className="codes">{list.map((c) => <li key={c}>{c}</li>)}</ul><div className="row"><button className="btn ghost" onClick={async () => toast((await copy(text)) ? "Codes copied" : "Copying is not allowed here. Write them down.")}><Icon n="copy" />Copy</button><button className="btn ghost" onClick={save}><Icon n="get" />Save as a file</button></div><label className="check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /><span>I have kept them somewhere safe</span></label><button className="btn" disabled={!sure} onClick={done}>Done</button></div>;
 }
 

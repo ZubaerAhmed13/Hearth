@@ -1,3 +1,4 @@
+import { inApp, saveFile } from "./app";
 import { ApiError, filesApi, token } from "./api";
 
 export type FileInfo = { id: string; name: string; size: number; mime: string; w?: number; h?: number; dur?: number; thumb?: string; wave?: number[]; exp?: number; once?: boolean; link?: LinkInfo };
@@ -188,4 +189,4 @@ export const size = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.roun
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Saves something that was made here to this device. */
-export function download(b: Blob, name: string) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 120_000); }
+export function download(b: Blob, name: string) { if (inApp) return void saveFile(b, name).then((ok) => dispatchEvent(new CustomEvent("say", { detail: ok ? "Saved to Downloads" : "The file could not be saved" }))); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 120_000); }
